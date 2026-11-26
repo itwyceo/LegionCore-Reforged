@@ -65,3 +65,26 @@ endif()
 if (USE_COREPCH)
   add_cxx_pch(game ${PRIVATE_PCH_HEADER})
 endif ()
+
+# ---------------------------------------------------------------------------
+# ALE735 —— Eluna Lua 引擎 7.3.5 移植（独立静态库）
+#
+# 源码放在核心树之外（E:/mod-ale/port-7.3.5/ALE735），这里只负责：
+#   1) 把它作为 ale735 静态库加进来；
+#   2) 复用 game 的 include 目录，避免在 ALE 侧重复维护；
+#   3) 让 game 以 PUBLIC 方式依赖 ale735，最终链接 line 上自然带上它。
+#
+# 想临时关掉 Lua 引擎：配置时加 -DALE735_DIR=""
+# ---------------------------------------------------------------------------
+set(ALE735_DIR "E:/mod-ale/port-7.3.5/ALE735" CACHE PATH "ALE735 (Eluna 7.3.5 port) source directory")
+if (ALE735_DIR AND EXISTS "${ALE735_DIR}/CMakeLists.txt")
+  add_subdirectory("${ALE735_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/ale735")
+  target_include_directories(ale735
+    PRIVATE
+      ${PUBLIC_INCLUDES}
+      ${CMAKE_CURRENT_BINARY_DIR})
+  target_link_libraries(game PUBLIC ale735)
+  message(STATUS "ALE735: enabled from ${ALE735_DIR}")
+else ()
+  message(STATUS "ALE735: disabled (ALE735_DIR not found)")
+endif ()

@@ -26,6 +26,9 @@
 #include "InstanceScript.h"
 #include "Item.h"
 #include "LFGScripts.h"
+
+// ALE735（Eluna）桥接入口，实现在 ALE735_SC.cpp
+void AddALE735Scripts();
 #include "Log.h"
 #include "Map.h"
 #include "MapManager.h"
@@ -1122,6 +1125,9 @@ void ScriptMgr::Initialize()
 
     // SmartAI
     AddSC_SmartScripts();
+
+    // ALE（Eluna Lua Engine）桥接：Lua 引擎的启动/关闭/每 tick 都在这里注册
+    AddALE735Scripts();
 
     // LFGScripts
     lfg::AddSC_LFGScripts();
