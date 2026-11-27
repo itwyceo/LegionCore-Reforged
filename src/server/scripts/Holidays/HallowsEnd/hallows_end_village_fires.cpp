@@ -759,6 +759,25 @@ class spell_hallows_end_throw_bucket : public SpellScript
 {
     PrepareSpellScript(spell_hallows_end_throw_bucket);
 
+    // Cast from the spellbook or a macro: the spell can be pressed without the
+    // item, so the bucket still has to be in the bags. Without this check the
+    // throw was free -- the after-cast handler below removed a bucket that
+    // wasn't there and the player kept throwing all evening.
+    SpellCastResult CheckBucket()
+    {
+        if (GetCastItem())
+            return SPELL_CAST_OK;
+
+        Player* player = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
+        if (!player)
+            return SPELL_CAST_OK;
+
+        if (!player->HasItemCount(ITEM_WATER_BUCKET))
+            return SPELL_FAILED_ITEM_NOT_FOUND;
+
+        return SPELL_CAST_OK;
+    }
+
     // the bag already pays for its own bucket; checked before the cast, which clears the cast item
     void HandleBeforeCast()
     {
@@ -777,6 +796,7 @@ class spell_hallows_end_throw_bucket : public SpellScript
 
     void Register() override
     {
+        OnCheckCast += SpellCheckCastFn(spell_hallows_end_throw_bucket::CheckBucket);
         BeforeCast += SpellCastFn(spell_hallows_end_throw_bucket::HandleBeforeCast);
         AfterCast += SpellCastFn(spell_hallows_end_throw_bucket::HandleAfterCast);
     }
