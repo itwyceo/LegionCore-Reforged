@@ -1021,9 +1021,14 @@ class spell_generic_clone : public SpellScriptLoader
 
 enum CloneWeaponSpells
 {
-    // 7.3.5 对齐：这里必须是 AURA 法术 ID（PERIODIC_DUMMY 226），
-    // 不是施法法术 ID。41055/63416/69891/45206/69892 是施法法术，
-    // 绑在 spell_generic_clone_weapon 上，误用会导致 switch 永不命中。
+    // 7.3.5 alignment: these must be the AURA spell ids (PERIODIC_DUMMY 226),
+    // not the cast spell ids. 41055/63416/69891/45206/69892 are the cast
+    // spells, bound to spell_generic_clone_weapon; using them here makes the
+    // switch below miss forever.
+    // Keep this comment ASCII: the file is UTF-8 without BOM and MSVC reads it
+    // as codepage 936, where a trailing multi-byte character can swallow the
+    // newline and comment out the next line - which is exactly how this
+    // enumerator disappeared once.
     SPELL_COPY_WEAPON_AURA       = 41054,
     SPELL_COPY_WEAPON_2_AURA     = 63418,
     SPELL_COPY_WEAPON_3_AURA     = 69893,
@@ -1069,6 +1074,100 @@ class spell_generic_clone_weapon : public SpellScriptLoader
                    
 };
 
+// 7.3.5 ships two shapes for the copy weapon aura:
+//   45205 / 63418 / 69896 / 57594  APPLY_AURA 226 PERIODIC_DUMMY
+//   41054 / 69893                  APPLY_AURA  67 MOD_DISARM, with no 226 effect left
+// The copy and restore bodies below are shared by both scripts; only the hook
+// they register on differs, and a script registering both would log
+// "did not match dbc effect data" for every spell of the other family.
+namespace CloneWeaponAura
+{
+    inline bool ValidateSpells()
+    {
+        if (!sSpellMgr->GetSpellInfo(SPELL_COPY_WEAPON_AURA) || !sSpellMgr->GetSpellInfo(SPELL_COPY_WEAPON_2_AURA) || !sSpellMgr->GetSpellInfo(SPELL_COPY_WEAPON_3_AURA)
+            || !sSpellMgr->GetSpellInfo(SPELL_COPY_OFFHAND_AURA) || !sSpellMgr->GetSpellInfo(SPELL_COPY_OFFHAND_2_AURA) || !sSpellMgr->GetSpellInfo(SPELL_COPY_RANGED_AURA))
+            return false;
+        return true;
+    }
+
+    inline void Apply(uint32 spellId, Unit* caster, Unit* target, uint32& prevItem)
+    {
+        if (!caster || !target)
+            return;
+
+        switch (spellId)
+        {
+            case SPELL_COPY_WEAPON_AURA:
+            case SPELL_COPY_WEAPON_2_AURA:
+            case SPELL_COPY_WEAPON_3_AURA:
+            {
+                prevItem = target->GetUInt32Value(UNIT_FIELD_VIRTUAL_ITEMS);
+                if (Player* player = caster->ToPlayer())
+                {
+                    if (Item* mainItem = player->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_MAINHAND))
+                        target->SetVirtualItem(0, mainItem->GetEntry());
+                }
+                else
+                    target->SetVirtualItem(0, caster->GetUInt32Value(UNIT_FIELD_VIRTUAL_ITEMS));
+                break;
+            }
+            case SPELL_COPY_OFFHAND_AURA:
+            case SPELL_COPY_OFFHAND_2_AURA:
+            {
+                prevItem = target->GetUInt32Value(UNIT_FIELD_VIRTUAL_ITEMS) + 1;
+
+                if (Player* player = caster->ToPlayer())
+                {
+                    if (Item* offItem = player->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND))
+                        target->SetVirtualItem(1, offItem->GetEntry());
+                }
+                else
+                    target->SetVirtualItem(1, caster->GetUInt32Value(UNIT_FIELD_VIRTUAL_ITEMS + 1));
+                break;
+            }
+            case SPELL_COPY_RANGED_AURA:
+            {
+                prevItem = target->GetUInt32Value(UNIT_FIELD_VIRTUAL_ITEMS) + 2;
+
+                if (Player* player = caster->ToPlayer())
+                {
+                    if (Item* rangedItem = player->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_RANGED))
+                        target->SetVirtualItem(2, rangedItem->GetEntry());
+                }
+                else
+                    target->SetVirtualItem(2, caster->GetUInt32Value(UNIT_FIELD_VIRTUAL_ITEMS + 2));
+                break;
+            }
+            default:
+                break;
+        }
+    }
+
+    inline void Remove(uint32 spellId, Unit* target, uint32 prevItem)
+    {
+        if (!target)
+            return;
+
+        switch (spellId)
+        {
+            case SPELL_COPY_WEAPON_AURA:
+            case SPELL_COPY_WEAPON_2_AURA:
+            case SPELL_COPY_WEAPON_3_AURA:
+                target->SetVirtualItem(0, prevItem);
+                break;
+            case SPELL_COPY_OFFHAND_AURA:
+            case SPELL_COPY_OFFHAND_2_AURA:
+                target->SetVirtualItem(1, prevItem);
+                break;
+            case SPELL_COPY_RANGED_AURA:
+                target->SetVirtualItem(2, prevItem);
+                break;
+            default:
+                break;
+        }
+    }
+}
+
 class spell_gen_clone_weapon_aura : public SpellScriptLoader
 { 
     public:
@@ -1078,109 +1177,27 @@ class spell_gen_clone_weapon_aura : public SpellScriptLoader
             {
                 PrepareAuraScript(spell_gen_clone_weapon_auraScript);
 
-                uint32 prevItem;
+                uint32 prevItem = 0;
 
                 bool Validate(SpellInfo const* /*SpellInfo*/) override
                 {
-                    if (!sSpellMgr->GetSpellInfo(SPELL_COPY_WEAPON_AURA) || !sSpellMgr->GetSpellInfo(SPELL_COPY_WEAPON_2_AURA) || !sSpellMgr->GetSpellInfo(SPELL_COPY_WEAPON_3_AURA)
-                        || !sSpellMgr->GetSpellInfo(SPELL_COPY_OFFHAND_AURA) || !sSpellMgr->GetSpellInfo(SPELL_COPY_OFFHAND_2_AURA) || !sSpellMgr->GetSpellInfo(SPELL_COPY_RANGED_AURA))
-                        return false;
-                    return true;
+                    return CloneWeaponAura::ValidateSpells();
                 }
 
-                void OnApply(AuraEffect const* aurEff, AuraEffectHandleModes /*mode*/)
+                void OnApply(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
                 {
-                    // Copy Weapon is a disarm in the 7.3.5 data (41054, 69893): the weapon is copied, not taken away
-                    if (aurEff->GetAuraType() == SPELL_AURA_MOD_DISARM)
-                        PreventDefaultAction();
-
-                    Unit* caster = GetCaster();
-                    Unit* target = GetTarget();
-
-                    if (!caster)
-                        return;
-
-                    switch (GetSpellInfo()->Id)
-                    {
-                        case SPELL_COPY_WEAPON_AURA:
-                        case SPELL_COPY_WEAPON_2_AURA:
-                        case SPELL_COPY_WEAPON_3_AURA:
-                        {
-
-                        prevItem = target->GetUInt32Value(UNIT_FIELD_VIRTUAL_ITEMS);
-                        if (Player* player = caster->ToPlayer())
-
-                        {
-                            if (Item* mainItem = player->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_MAINHAND))
-                                target->SetVirtualItem(0, mainItem->GetEntry());
-
-                        }
-                        else
-                            target->SetVirtualItem(0, caster->GetUInt32Value(UNIT_FIELD_VIRTUAL_ITEMS));
-                        break;
-                    }
-                    case SPELL_COPY_OFFHAND_AURA:
-                    case SPELL_COPY_OFFHAND_2_AURA:
-                    {
-                        prevItem = target->GetUInt32Value(UNIT_FIELD_VIRTUAL_ITEMS) + 1;
-
-                        if (Player* player = caster->ToPlayer())
-                        {
-                            if (Item* offItem = player->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND))
-                                target->SetVirtualItem(1, offItem->GetEntry());
-                        }
-                        else
-                            target->SetVirtualItem(1, caster->GetUInt32Value(UNIT_FIELD_VIRTUAL_ITEMS + 1));
-                        break;
-                    }
-                    case SPELL_COPY_RANGED_AURA:
-                    {
-                        prevItem = target->GetUInt32Value(UNIT_FIELD_VIRTUAL_ITEMS) + 2;
-
-                        if (Player* player = caster->ToPlayer())
-                        {
-                            if (Item* rangedItem = player->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_RANGED))
-                                target->SetVirtualItem(2, rangedItem->GetEntry());
-                        }
-                        else 
-                            target->SetVirtualItem(2, caster->GetUInt32Value(UNIT_FIELD_VIRTUAL_ITEMS + 2));
-                        break;
-                    }
-                    default:
-                        break;
+                    CloneWeaponAura::Apply(GetSpellInfo()->Id, GetCaster(), GetTarget(), prevItem);
                 }
-            }
 
-            void OnRemove(AuraEffect const* aurEff, AuraEffectHandleModes /*mode*/)
-            { 
-                if (aurEff->GetAuraType() == SPELL_AURA_MOD_DISARM)
-                    PreventDefaultAction();
-
-                Unit* target = GetTarget();
-
-                switch (GetSpellInfo()->Id)
-                { 
-                    case SPELL_COPY_WEAPON_AURA:
-                    case SPELL_COPY_WEAPON_2_AURA:
-                    case SPELL_COPY_WEAPON_3_AURA:
-                       target->SetVirtualItem(0, prevItem);
-                       break;
-                    case SPELL_COPY_OFFHAND_AURA:
-                    case SPELL_COPY_OFFHAND_2_AURA:
-                        target->SetVirtualItem(1, prevItem);
-                        break;
-                    case SPELL_COPY_RANGED_AURA:
-                        target->SetVirtualItem(2, prevItem);
-                        break;
-                    default:
-                        break;
+                void OnRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+                {
+                    CloneWeaponAura::Remove(GetSpellInfo()->Id, GetTarget(), prevItem);
                 }
-            }
 
             void Register() override
             {
-                OnEffectApply += AuraEffectApplyFn(spell_gen_clone_weapon_auraScript::OnApply, EFFECT_0, SPELL_AURA_ANY, AURA_EFFECT_HANDLE_REAL_OR_REAPPLY_MASK);
-                OnEffectRemove += AuraEffectRemoveFn(spell_gen_clone_weapon_auraScript::OnRemove, EFFECT_0, SPELL_AURA_ANY, AURA_EFFECT_HANDLE_REAL_OR_REAPPLY_MASK);
+                OnEffectApply += AuraEffectApplyFn(spell_gen_clone_weapon_auraScript::OnApply, EFFECT_0, SPELL_AURA_PERIODIC_DUMMY, AURA_EFFECT_HANDLE_REAL_OR_REAPPLY_MASK);
+                OnEffectRemove += AuraEffectRemoveFn(spell_gen_clone_weapon_auraScript::OnRemove, EFFECT_0, SPELL_AURA_PERIODIC_DUMMY, AURA_EFFECT_HANDLE_REAL_OR_REAPPLY_MASK);
             }
 
         };
@@ -1188,6 +1205,49 @@ class spell_gen_clone_weapon_aura : public SpellScriptLoader
         AuraScript* GetAuraScript() const override
         {
             return new spell_gen_clone_weapon_auraScript();
+        }
+};
+
+// 41054 / 69893 only: 7.3.5 reduced both auras to APPLY_AURA 67 MOD_DISARM,
+// dropping the 226 PERIODIC_DUMMY the script above hooks. Same copy and
+// restore, bound to the effect the spell actually has.
+class spell_gen_clone_weapon_aura_disarm : public SpellScriptLoader
+{
+    public:
+        spell_gen_clone_weapon_aura_disarm() : SpellScriptLoader("spell_gen_clone_weapon_aura_disarm") { }
+
+            class spell_gen_clone_weapon_aura_disarmScript : public AuraScript
+            {
+                PrepareAuraScript(spell_gen_clone_weapon_aura_disarmScript);
+
+                uint32 prevItem = 0;
+
+                bool Validate(SpellInfo const* /*SpellInfo*/) override
+                {
+                    return CloneWeaponAura::ValidateSpells();
+                }
+
+                void OnApply(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+                {
+                    CloneWeaponAura::Apply(GetSpellInfo()->Id, GetCaster(), GetTarget(), prevItem);
+                }
+
+                void OnRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+                {
+                    CloneWeaponAura::Remove(GetSpellInfo()->Id, GetTarget(), prevItem);
+                }
+
+            void Register() override
+            {
+                OnEffectApply += AuraEffectApplyFn(spell_gen_clone_weapon_aura_disarmScript::OnApply, EFFECT_0, SPELL_AURA_MOD_DISARM, AURA_EFFECT_HANDLE_REAL_OR_REAPPLY_MASK);
+                OnEffectRemove += AuraEffectRemoveFn(spell_gen_clone_weapon_aura_disarmScript::OnRemove, EFFECT_0, SPELL_AURA_MOD_DISARM, AURA_EFFECT_HANDLE_REAL_OR_REAPPLY_MASK);
+            }
+
+        };
+
+        AuraScript* GetAuraScript() const override
+        {
+            return new spell_gen_clone_weapon_aura_disarmScript();
         }
 };
 
@@ -8202,6 +8262,7 @@ void AddSC_generic_spell_scripts()
     new spell_generic_clone();
     new spell_generic_clone_weapon();
     new spell_gen_clone_weapon_aura();
+    new spell_gen_clone_weapon_aura_disarm();
     new spell_gen_seaforium_blast();
     new spell_gen_magic_rooster();
     new spell_gen_allow_cast_from_item_only();
