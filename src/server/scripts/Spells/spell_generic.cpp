@@ -1021,12 +1021,15 @@ class spell_generic_clone : public SpellScriptLoader
 
 enum CloneWeaponSpells
 {
-    SPELL_COPY_WEAPON_AURA       = 41055,
-    SPELL_COPY_WEAPON_2_AURA     = 63416,
-    SPELL_COPY_WEAPON_3_AURA     = 69891,
+    // 7.3.5 对齐：这里必须是 AURA 法术 ID（PERIODIC_DUMMY 226），
+    // 不是施法法术 ID。41055/63416/69891/45206/69892 是施法法术，
+    // 绑在 spell_generic_clone_weapon 上，误用会导致 switch 永不命中。
+    SPELL_COPY_WEAPON_AURA       = 41054,
+    SPELL_COPY_WEAPON_2_AURA     = 63418,
+    SPELL_COPY_WEAPON_3_AURA     = 69893,
 
-    SPELL_COPY_OFFHAND_AURA      = 45206,
-    SPELL_COPY_OFFHAND_2_AURA    = 69892,
+    SPELL_COPY_OFFHAND_AURA      = 45205,
+    SPELL_COPY_OFFHAND_2_AURA    = 69896,
 
     SPELL_COPY_RANGED_AURA       = 57594
 };
