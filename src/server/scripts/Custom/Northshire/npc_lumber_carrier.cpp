@@ -206,6 +206,20 @@ public:
             WaypointPath const* path = sWaypointMgr->GetPath(me->GetWaypointPath());
             if (!path || path->empty())
             {
+                // The four GUIDs in LumberCarrierDisplayLockedGUIDs are the
+                // CHOPPING peasants: no path, no log, they stand at the camp on
+                // display 11035 and swing an axe. Having no path is their
+                // normal state, so reporting it as an error every time a grid
+                // reloads is pure log noise -- and it made the four working
+                // carriers hard to tell apart from a real misconfiguration.
+                if (_displayLocked)
+                {
+                    TC_LOG_DEBUG("scripts", "[lumber_carrier] guid=%u entry=%u: chopping peasant, "
+                        "no waypoint path by design. Standing still.",
+                        me->GetGUIDLow(), me->GetEntry());
+                    return;
+                }
+
                 TC_LOG_ERROR("scripts", "[lumber_carrier] guid=%u entry=%u: waypoint_data has no "
                     "path %u. He will stand still. Attach a path first.",
                     me->GetGUIDLow(), me->GetEntry(), me->GetWaypointPath());

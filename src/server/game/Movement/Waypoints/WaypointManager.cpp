@@ -25,8 +25,10 @@ void WaypointMgr::Load()
 {
     uint32 oldMSTime = getMSTime();
 
-    //                                                0    1         2           3          4            5           6        7      8       9        10              11
-    QueryResult result = WorldDatabase.Query("SELECT id, point, position_x, position_y, position_z, orientation, move_type, speed, delay, action, action_chance, delay_chance FROM waypoint_data ORDER BY id, point");
+    _pathFlagsStore.clear();
+
+    //                                                0    1         2           3          4            5           6        7      8       9        10              11            12
+    QueryResult result = WorldDatabase.Query("SELECT id, point, position_x, position_y, position_z, orientation, move_type, speed, delay, action, action_chance, delay_chance, flags FROM waypoint_data ORDER BY id, point");
 
     // An empty waypoint_data must not skip waypoint_data_script below
     if (!result)
@@ -44,6 +46,15 @@ void WaypointMgr::Load()
 
             uint32 pathId = fields[0].GetUInt32();
             WaypointPath& path = _waypointStore[pathId];
+
+            // Optional per-path flags: the bits of every row of the path are merged, so it does not
+            // matter which node of the path carries them. Unknown bits are logged once per path.
+            uint32 const knownFlags = uint32(WAYPOINT_PATH_FLAG_FOLLOW_PATH_BACKWARDS_FROM_END);
+            uint32 const rowFlags = fields[12].GetUInt32();
+            auto flagItr = _pathFlagsStore.try_emplace(pathId, uint32(WAYPOINT_PATH_FLAG_NONE)).first;
+            if ((rowFlags & ~knownFlags) && flagItr->second == uint32(WAYPOINT_PATH_FLAG_NONE))
+                TC_LOG_ERROR("sql.sql", "waypoint_data: path %u has unknown flags 0x%X (known mask 0x%X), ignoring them", pathId, rowFlags, knownFlags);
+            flagItr->second |= (rowFlags & knownFlags);
 
             float x = fields[2].GetFloat();
             float y = fields[3].GetFloat();
@@ -136,6 +147,10 @@ void WaypointMgr::ReloadPath(uint32 id)
     if (itr != _waypointStore.end())
         _waypointStore.erase(itr);
 
+    // Refresh the flags together with the nodes, so an edit to `flags` is picked up by the same
+    // reload. Generators that are already running keep their value until they re-load the path.
+    _pathFlagsStore.erase(id);
+
     WorldDatabasePreparedStatement* stmt = WorldDatabase.GetPreparedStatement(WORLD_SEL_WAYPOINT_DATA_BY_ID);
     stmt->setUInt32(0, id);
     PreparedQueryResult result = WorldDatabase.Query(stmt);
@@ -175,6 +190,9 @@ void WaypointMgr::ReloadPath(uint32 id)
         waypoint.event_id = fields[8].GetUInt32();
         waypoint.event_chance = fields[9].GetUInt8();
         waypoint.delay_chance = fields[10].GetUInt8();
+
+        uint32 const knownFlags = uint32(WAYPOINT_PATH_FLAG_FOLLOW_PATH_BACKWARDS_FROM_END);
+        _pathFlagsStore.try_emplace(id, uint32(WAYPOINT_PATH_FLAG_NONE)).first->second |= (fields[11].GetUInt32() & knownFlags);
 
         path.push_back(std::move(waypoint));
 
