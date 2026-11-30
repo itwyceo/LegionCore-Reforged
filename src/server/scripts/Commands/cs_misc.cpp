@@ -2071,6 +2071,7 @@ public:
                     bonusListIDs.erase(std::remove_if(bonusListIDs.begin(), bonusListIDs.end(), changesItemLevel), bonusListIDs.end());
                 if (changesScaling(bonusId))
                     bonusListIDs.erase(std::remove_if(bonusListIDs.begin(), bonusListIDs.end(), changesScaling), bonusListIDs.end());
+
                 bonusListIDs.push_back(bonusId);
             }
         }
