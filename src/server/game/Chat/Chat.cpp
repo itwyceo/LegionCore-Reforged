@@ -35,6 +35,10 @@
 #include "GuildMgr.h"
 #include "GroupMgr.h"
 
+// ALE735 (Eluna) custom command bridge, implemented in ALE735_SC.cpp
+// Returns false when a Lua callback already handled the command.
+extern "C" bool ALE735_ProcessCommand(ChatHandler* handler, const char* text);
+
 // Lazy loading of the command table cache from commands and the
 // ScriptMgr should be thread safe since the player commands,
 // cli commands and ScriptMgr updates are all dispatched one after
@@ -368,9 +372,6 @@ int ChatHandler::ParseCommands(const char* text)
 
     std::string fullcmd = text;
 
-    if (m_session && AccountMgr::IsPlayerAccount(m_session->GetSecurity()) && !sWorld->getBoolConfig(CONFIG_ALLOW_PLAYER_COMMANDS))
-        return 0;
-
     /// chat case (.command or !command format)
     if (m_session)
     {
@@ -390,6 +391,14 @@ int ChatHandler::ParseCommands(const char* text)
     /// skip first . or ! (in console allowed use command with . and ! and without its)
     if (text[0] == '!' || text[0] == '.')
         ++text;
+
+    // ALE735 (Eluna): give Lua-registered commands (.fashion etc.) a chance first.
+    // Returning false means a Lua callback handled it, so skip core command lookup.
+    if (!ALE735_ProcessCommand(this, text))
+        return 1;
+
+    if (m_session && AccountMgr::IsPlayerAccount(m_session->GetSecurity()) && !sWorld->getBoolConfig(CONFIG_ALLOW_PLAYER_COMMANDS))
+        return 0;
 
     if (!ExecuteCommandInTable(getCommandTable(), text, fullcmd))
     {

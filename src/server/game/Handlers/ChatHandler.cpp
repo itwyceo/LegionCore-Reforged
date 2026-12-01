@@ -710,7 +710,10 @@ void WorldSession::HandleChatAddonMessage(ChatMsg type, std::string const& prefi
             return;
 
         // Weird way to log stuff...
-        sScriptMgr->OnPlayerChat(sender, CHAT_MSG_ADDON, LANG_ADDON, message);
+        // [ALE735 AIO bridge] 7.3.5 splits addon prefix/text into separate fields,
+        // but Eluna OnAddonMessage restores prefix via '\t' in msg. Rejoin here.
+        std::string aleAddonMsg = prefix + "\t" + message;
+        sScriptMgr->OnPlayerChat(sender, CHAT_MSG_ADDON, LANG_ADDON, aleAddonMsg);
     }
 
     // Disabled addon channel?
