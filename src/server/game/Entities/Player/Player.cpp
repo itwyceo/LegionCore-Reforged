@@ -27500,7 +27500,9 @@ void Player::WhisperAddon(std::string const& text, std::string const& prefix, Ob
     Player* local = ObjectAccessor::GetPlayer(*this, receiver);
 
     std::string _text(text);
-    sScriptMgr->OnPlayerChat(this, CHAT_MSG_WHISPER, LANG_ADDON, _text, local);
+    // [ALE735 AIO bridge] Eluna OnAddonMessage restores prefix via '\t' in msg.
+    std::string aleAddonMsg = prefix + "\t" + _text;
+    sScriptMgr->OnPlayerChat(this, CHAT_MSG_WHISPER, LANG_ADDON, aleAddonMsg, local);
 
     if (_text.empty())
         return;

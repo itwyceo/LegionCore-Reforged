@@ -38,6 +38,11 @@
 #include "ItemPackets.h"
 #include "GuildMgr.h"
 #include "NPCPackets.h"
+
+// ALE735 (Eluna) player gossip bridge, implemented in ALE735_SC.cpp.
+// Called when CMSG_GOSSIP_SELECT_OPTION carries the player's own GUID
+// (a gossip menu sent with a Player as sender, e.g. server-side confirm dialogs).
+extern "C" void ALE735_ProcessPlayerGossipSelect(Player* player, uint32 menuId, uint32 sender, uint32 action, const char* code);
 #include "MailPackets.h"
 #include "Garrison.h"
 #include "GarrisonPackets.h"
@@ -371,6 +376,17 @@ void WorldSession::HandleGossipSelectOption(WorldPackets::NPC::GossipSelectOptio
         // quest credit) otherwise answered from anywhere on the map
         if (!player->IsWithinDistInMap(go, go->GetInteractionDistance() + 10.0f))
             return;
+    }
+    else if (packet.GossipUnit == player->GetGUID())
+    {
+        // ALE735: gossip menus whose sender is the player themselves never carry
+        // a Creature/GameObject GUID. Route the option back to the Lua binding
+        // registered with RegisterPlayerGossipEvent(menuId, GOSSIP_EVENT_ON_SELECT, ...).
+        uint32 optSender = player->PlayerTalkClass->GetGossipOptionSender(packet.GossipIndex);
+        uint32 optAction = player->PlayerTalkClass->GetGossipOptionAction(packet.GossipIndex);
+        ALE735_ProcessPlayerGossipSelect(player, packet.GossipID, optSender, optAction,
+            packet.PromotionCode.c_str());
+        return;
     }
     else
     {
