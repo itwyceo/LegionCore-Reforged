@@ -121,7 +121,7 @@ public:
                             _events.ScheduleEvent(EVENT_SWEEP_STEP, 250);
                             break;
                         case EVENT_SWEEP_STEP:
-                            _facing += (2.0f * float(M_PI) / 3.0f) / FLAME_STEPS;
+                            _facing += (2.0f * float(M_PI) / 3.0f) / static_cast<float>(FLAME_STEPS);
                             me->SetFacingTo(_facing);
                             if (++_step < FLAME_STEPS)
                                 _events.ScheduleEvent(EVENT_SWEEP_STEP, 250);
@@ -146,7 +146,7 @@ public:
                         continue;
                     }
 
-                    _facing += 2.0f * float(M_PI) / FLAME_STEPS;
+                    _facing += 2.0f * float(M_PI) / static_cast<float>(FLAME_STEPS);
                     me->SetFacingTo(_facing);
                     if (++_step < FLAME_STEPS)
                         _events.ScheduleEvent(EVENT_SPIN_STEP, 250);

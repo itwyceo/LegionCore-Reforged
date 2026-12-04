@@ -1553,7 +1553,7 @@ public:
             me->GetMotionMaster()->MoveJump(landing, speedXY, 10.0f, POINT_SHADOW_RETREAT);
 
             uint32 steps = uint32(length / step);
-            uint32 flight = uint32(length / speedXY * IN_MILLISECONDS);
+            uint32 flight = uint32(length / speedXY * static_cast<float>(IN_MILLISECONDS));
             Creature* self = me;
             for (uint32 i = 0; i <= steps; ++i)
             {
@@ -1842,7 +1842,7 @@ Position _throwFrom;
                 float x = _throwFrom.GetPositionX() + (_throwTo.GetPositionX() - _throwFrom.GetPositionX()) * f;
                 float y = _throwFrom.GetPositionY() + (_throwTo.GetPositionY() - _throwFrom.GetPositionY()) * f;
                 float z = _throwFrom.GetPositionZ() + (_throwTo.GetPositionZ() - _throwFrom.GetPositionZ()) * f;
-                me->AddDelayedEvent(uint32(length * f / speed * IN_MILLISECONDS) + 1, [self, x, y, z, reach, hit]() -> void
+                me->AddDelayedEvent(uint32(length * f / speed * static_cast<float>(IN_MILLISECONDS)) + 1, [self, x, y, z, reach, hit]() -> void
                 {
                     for (HostileReference* ref : self->getThreatManager().getThreatList())
                     {
@@ -1931,7 +1931,7 @@ static void MardumBannerAlly(Creature* ally, Creature* devastator, float stopDis
     }
 
     ObjectGuid const devastatorGuid = devastator->GetGUID();
-    uint32 const arrival = step > 1.0f ? uint32(step / 7.0f * IN_MILLISECONDS) + 600 : 300;
+    uint32 const arrival = step > 1.0f ? uint32(step / 7.0f * static_cast<float>(IN_MILLISECONDS)) + 600 : 300;
     ally->AddDelayedEvent(arrival, [ally, devastatorGuid, channelSpell, channelVisual]() -> void
     {
         Creature* target = ObjectAccessor::GetCreature(*ally, devastatorGuid);
@@ -2126,7 +2126,7 @@ public:
                         }
 
                         ObjectGuid const devastatorGuid = devastator->GetGUID();
-                        caller->AddDelayedEvent(step > 1.0f ? uint32(step / 7.0f * IN_MILLISECONDS) + 600 : 300, [caller, devastatorGuid]() -> void
+                        caller->AddDelayedEvent(step > 1.0f ? uint32(step / 7.0f * static_cast<float>(IN_MILLISECONDS)) + 600 : 300, [caller, devastatorGuid]() -> void
                         {
                             Creature* target = ObjectAccessor::GetCreature(*caller, devastatorGuid);
                             if (!target)
@@ -4183,7 +4183,7 @@ private:
         // an orphan visual starts exactly at the given position, where the unit's own one would add the missile's built-in
         // offset; the travel speed is in yards per second, so that every shot takes the same time whatever the distance
         gunner->PlayOrphanSpellVisual(*gunner, Position(0.0f, 0.0f, gunner->GetAngle(spot)), *spot, SPELL_VISUAL_SHIP_SHOT,
-            gunner->GetExactDist(spot) * 1000.0f / SHOT_FLIGHT_TIME, ObjectGuid::Empty, false);
+            gunner->GetExactDist(spot) * 1000.0f / static_cast<float>(SHOT_FLIGHT_TIME), ObjectGuid::Empty, false);
         _impacts.push_back({ spotGuid, SHOT_FLIGHT_TIME });
     }
 

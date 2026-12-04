@@ -310,7 +310,7 @@ class npc_springvale_tormented_officer : public CreatureScript
                             DoCast(SPELL_SHIELD_WALL);
                             break;
                         case EVENT_FORSAKEN_ABILITY:
-                            //todo: реализовать спелл
+                            //todo: СЂРµР°Р»РёР·РѕРІР°С‚СЊ СЃРїРµР»Р»
                             break;
                         case EVENT_UNHOLY_EMPOWERMENT:
                             if (instance)

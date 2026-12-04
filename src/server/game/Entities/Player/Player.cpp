@@ -10079,7 +10079,7 @@ void Player::ModifyCurrency(uint32 id, int32 count, bool sendInChat/* = false*/,
         // As in TrinityCore: a gain crossing the cap keeps what fits. The removed test was always true
         // for a gain, so crossing the cap gave nothing at all.
         // a cap lowered below what was already earned this week must not turn the gain into a loss
-        newTotalCount = oldTotalCount + (oldWeekCount < currency->MaxEarnablePerWeek ? currency->MaxEarnablePerWeek - oldWeekCount : 0);
+        newTotalCount = oldTotalCount + (int32(oldWeekCount) < currency->MaxEarnablePerWeek ? currency->MaxEarnablePerWeek - oldWeekCount : 0);
     }
 
     // if we get more then totalCap set to maximum;
@@ -30934,7 +30934,7 @@ void Player::SendSpellHistoryData()
         if (!info)
             continue;
 
-        int32 cooldown = itr->second.end > curTime ? int32(std::min<double>((itr->second.end - curTime) * IN_MILLISECONDS, double(std::numeric_limits<int32>::max()))) : 0;
+        int32 cooldown = itr->second.end > curTime ? int32(std::min<double>((itr->second.end - curTime) * static_cast<float>(IN_MILLISECONDS), double(std::numeric_limits<int32>::max()))) : 0;
 
         entryData.SpellID = itr->first;
         entryData.ItemID = itr->second.itemid;

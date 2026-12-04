@@ -1,6 +1,6 @@
 #include "deadmines.h"
 
-//todo: реализовать flame wall
+//todo: СЂРµР°Р»РёР·РѕРІР°С‚СЊ flame wall
 
 enum ScriptTexts
 {
