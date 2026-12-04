@@ -367,12 +367,12 @@ public:
 
                     l_Tuulani->SetWalk(false);
                     l_Tuulani->GetMotionMaster()->MovePoint(0, l_Run, true, 7.0f);
-                    l_Tuulani->AddDelayedEvent(uint64((l_RunTime + 0.5f) * IN_MILLISECONDS), [l_Tuulani, l_Kneel]() -> void
+                    l_Tuulani->AddDelayedEvent(uint64((l_RunTime + 0.5f) * static_cast<float>(IN_MILLISECONDS)), [l_Tuulani, l_Kneel]() -> void
                     {
                         l_Tuulani->SetWalk(true);
                         l_Tuulani->GetMotionMaster()->MovePoint(0, l_Kneel, true, 2.5f);
                     });
-                    l_Tuulani->AddDelayedEvent(uint64((l_RunTime + 4.0f) * IN_MILLISECONDS), [l_Tuulani]() -> void
+                    l_Tuulani->AddDelayedEvent(uint64((l_RunTime + 4.0f) * static_cast<float>(IN_MILLISECONDS)), [l_Tuulani]() -> void
                     {
                         l_Tuulani->SetStandState(UNIT_STAND_STATE_KNEEL);
                     });

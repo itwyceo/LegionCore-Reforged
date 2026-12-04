@@ -1,6 +1,6 @@
 #include "blackrock_caverns.h"
 
-//todo: реализовать призыв о помощи
+//todo: СЂРµР°Р»РёР·РѕРІР°С‚СЊ РїСЂРёР·С‹РІ Рѕ РїРѕРјРѕС‰Рё
 
 enum ScriptTexts
 {

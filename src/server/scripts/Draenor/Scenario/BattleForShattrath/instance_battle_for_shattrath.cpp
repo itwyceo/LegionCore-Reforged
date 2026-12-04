@@ -1068,7 +1068,7 @@ public:
                 if (intercepted)
                 {
                     // the crystal fires just before the shell reaches it
-                    uint32 const flight = uint32(relay->GetDistance(impact) / SHELL_SPEED * IN_MILLISECONDS) + 1200;
+                    uint32 const flight = uint32(relay->GetDistance(impact) / SHELL_SPEED * static_cast<float>(IN_MILLISECONDS)) + 1200;
                     ObjectGuid const markGuid = impact->GetGUID();
                     crystal->AddDelayedEvent(flight > 300 ? flight - 300 : flight, [crystal, markGuid]() -> void
                     {

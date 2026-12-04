@@ -784,7 +784,7 @@ struct npc_illidari_fel_bat_the_hunt : public ScriptedAI
             creature->AttackStop();
             creature->GetMotionMaster()->MoveJump(pos, 15.0f, 25.0f);
             // dead once fallen back (the jump lasts dist / 15 s); the arrival cast of the jump did not fire here
-            uint32 const fall = uint32(creature->GetExactDist2d(&pos) / 15.0f * IN_MILLISECONDS) + 400;
+            uint32 const fall = uint32(creature->GetExactDist2d(&pos) / 15.0f * static_cast<float>(IN_MILLISECONDS)) + 400;
             creature->AddDelayedEvent(fall, [creature]() -> void
             {
                 if (creature->IsAlive())
@@ -845,7 +845,7 @@ struct npc_illidari_fel_bat_the_hunt : public ScriptedAI
                     hunter->CastSpell(hunter, SPELL_DIVE_METAMORPHOSIS, true);
                     hunter->SetDisplayId(hunter->getGender() == GENDER_MALE ? DISPLAY_METAMORPHOSIS_MALE : DISPLAY_METAMORPHOSIS_FEMALE);
                     dive->GetMotionMaster()->MovePoint(POINT_DIVE, HuntDiveEnd, false, HuntDiveSpeed);
-                    uint32 const fall = uint32(dive->GetExactDist(&HuntDiveEnd) / HuntDiveSpeed * IN_MILLISECONDS);
+                    uint32 const fall = uint32(dive->GetExactDist(&HuntDiveEnd) / HuntDiveSpeed * static_cast<float>(IN_MILLISECONDS));
                     events.ScheduleEvent(EVENT_IMPACT, fall + 100);
                     break;
                 }

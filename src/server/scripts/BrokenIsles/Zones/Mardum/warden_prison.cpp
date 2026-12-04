@@ -305,7 +305,7 @@ public:
                 }
                 float const speed = std::max(1.0f, illidari->GetSpeed(MOVE_RUN));
                 illidari->GetMotionMaster()->MoveSmoothPath(1, road.data(), road.size(), false);
-                illidari->DespawnOrUnsummon(uint32(length / speed * IN_MILLISECONDS) + 500);
+                illidari->DespawnOrUnsummon(uint32(length / speed * static_cast<float>(IN_MILLISECONDS)) + 500);
             });
             return false;   // the cell itself breaks open as usual
         }
@@ -2894,7 +2894,7 @@ static void RunOutOfTheVault(Creature* runner, float x, float y)
         last = point;
     }
     runner->GetMotionMaster()->MoveSmoothPath(1, road.data(), road.size(), false);
-    runner->DespawnOrUnsummon(uint32(length / std::max(1.0f, runner->GetSpeed(MOVE_RUN)) * IN_MILLISECONDS) + 500);
+    runner->DespawnOrUnsummon(uint32(length / std::max(1.0f, runner->GetSpeed(MOVE_RUN)) * static_cast<float>(IN_MILLISECONDS)) + 500);
 }
 
 class npc_96665 : public CreatureScript
