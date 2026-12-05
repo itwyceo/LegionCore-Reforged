@@ -13,9 +13,6 @@ DELETE FROM disables WHERE sourceType = 1 AND entry IN (47221, 47835, 48506, 485
 -- enable quest 49929/49930 The Call for Allies (start of the allied races, offered in Dalaran at level 110)
 DELETE FROM disables WHERE sourceType = 1 AND entry IN (49929, 49930);
 
--- enable quest 49929/49930 The Call for Allies (start of the allied races, offered in Dalaran at level 110)
-DELETE FROM disables WHERE sourceType = 1 AND entry IN (49929, 49930);
-
 -- enable Invasaion Point Argus Events
 UPDATE game_event SET start_time = '2018-08-06 09:57:00' WHERE eventEntry = 180;
 UPDATE game_event SET start_time = '2018-08-06 11:57:00' WHERE eventEntry = 181;
