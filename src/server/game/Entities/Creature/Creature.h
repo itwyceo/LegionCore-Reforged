@@ -645,6 +645,9 @@ class TC_GAME_API Creature : public Unit, public GridObject<Creature>, public Ma
         void UpdateMovementFlags();
 
         void UpdateStat();
+        // Force the level used by UpdateStat() (0 = use template level). Lets SmartAI
+        // rescale a summon to the player's level while still recomputing hp/AP/armor.
+        void SetOverrideLevel(uint8 level) { m_overrideLevel = level; }
         bool UpdateStats(Stats stat) override;
         float GetTotalStatValue(Stats stat) override;
         bool UpdateAllStats() override;
@@ -965,6 +968,7 @@ class TC_GAME_API Creature : public Unit, public GridObject<Creature>, public Ma
 
         uint32 bossid;
         uint8 m_difficulty;
+        uint8 m_overrideLevel = 0;
         uint32 m_playerCount;
         float m_personalHealthMod = 1.0f;
         float m_followAngle;
