@@ -1179,6 +1179,7 @@ bool SmartAIMgr::IsEventValid(SmartScriptHolder& e)
         case SMART_ACTION_START_TIMED_ACHIEVEMENT:
         case SMART_ACTION_SEND_GO_VISUAL_ID:
         case SMART_ACTION_SET_HEALTH_IN_PERCENT:
+        case SMART_ACTION_SET_LEVEL_TO_PLAYER:
             break;
         default:
             TC_LOG_ERROR("sql.sql", "SmartAIMgr: Not handled action_type(%u), event_type(%u), Entry %ld SourceType %u Event %u, skipped.", e.GetActionType(), e.GetEventType(), e.entryOrGuid, e.GetScriptType(), e.event_id);

@@ -585,7 +585,8 @@ enum SMART_ACTION
     SMART_ACTION_SEND_GO_VISUAL_ID                  = 222,    // Visual ID
     SMART_ACTION_COMPLETE_QUEST                     = 223,    // Complete quest by ID (misc1, misc2 ...)
     SMART_ACTION_SET_HEALTH_IN_PERCENT              = 224,    // Set hp in percent
-    SMART_ACTION_END                                = 225,
+    SMART_ACTION_SET_LEVEL_TO_PLAYER                = 225,    // Set target creature level to nearest player's level, then recompute health/AP/armor
+    SMART_ACTION_END                                = 226,
 };
 
 struct SmartAction

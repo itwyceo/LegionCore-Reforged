@@ -959,7 +959,9 @@ void Creature::UpdateStat()
 
     // level
     uint8 level = 0;
-    if(m_difficulty == 1 || m_difficulty == 2)
+    if (m_overrideLevel)
+        level = m_overrideLevel;
+    else if (m_difficulty == 1 || m_difficulty == 2)
         level = cInfo->maxlevel;
     else
         level = cInfo->minlevel;

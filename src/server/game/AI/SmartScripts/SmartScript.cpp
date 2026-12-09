@@ -2390,6 +2390,33 @@ void SmartScript::ProcessAction(SmartScriptHolder& e, Unit* unit, uint32 var0, u
             delete targets;
             break;
         }
+        case SMART_ACTION_SET_LEVEL_TO_PLAYER:
+        {
+            // Rescale the target creature to the level of its invoker (or the nearest player)
+            // and rebuild health / attack power / armor accordingly. Used so a summoned
+            // guardian matches the player's level instead of a fixed template level.
+            ObjectList* targets = GetTargets(e, unit);
+            if (!targets)
+                break;
+
+            for (ObjectList::const_iterator itr = targets->begin(); itr != targets->end(); ++itr)
+            {
+                if (Creature* creature = (*itr)->ToCreature())
+                {
+                    Player* player = unit ? unit->ToPlayer() : nullptr;
+                    if (!player)
+                        player = creature->SelectNearestPlayer(50.0f);
+                    if (!player)
+                        continue;
+
+                    creature->SetOverrideLevel(player->getLevel());
+                    creature->UpdateStat();
+                }
+            }
+
+            delete targets;
+            break;
+        }
         case SMART_ACTION_SUMMON_CREATURE_GROUP:
         {
             if (!me)
