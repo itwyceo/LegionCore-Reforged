@@ -38,38 +38,41 @@ enum Kezan_quests
     QUEST_ROBBING_HOODS                = 14121,
 };
 
-// npc_deffiant_troll
+// 14071 Rolling with my Homies - ported from HavenCore 8.3.7, adapted to 7.3.5
+enum Homies14071
+{
+    // static friends (DB-spawned) that board the Hot Rod
+    NPC_IZZY   = 34890,
+    NPC_ACE    = 34892,
+    NPC_GOBER  = 34954,
+
+    // quest objective StorageIndex (quest_objectives.StorageIndex for QuestID 14071)
+    OBJ_IZZY_PICKED_UP   = 1, // 34959
+    OBJ_ACE_PICKED_UP    = 2, // 34957
+    OBJ_GOBBER_PICKED_UP = 3, // 34958
+
+    SPELL_INVIS_DETECT_1 = 49416, // Ace
+    SPELL_INVIS_DETECT_2 = 49417, // Gobber
+    SPELL_INVIS_DETECT_3 = 60922, // Izzy
+
+    ACTION_HOMIES_ENTER_VEHICLE = 1,
+};
+
+// 34830 - defiant troll (ported from HavenCore 8.3.7, adapted to 7.3.5)
 enum NPC_DeffiantTroll
 {
-    DEFFIANT_KILL_CREDIT               = 34830,
-    SPELL_LIGHTNING_VISUAL             = 66306,
-    GO_DEPOSIT                         = 195489,
+    SPELL_RAGE                      = 45111,
+    SPELL_SLEEP                     = 62248,
+    DEFFIANT_KILL_CREDIT            = 34830,
+    SPELL_GOBLIN_BELT_SHOCKER       = 66306,
+    GO_DEPOSIT                      = 195488 // 195489 has 0 spawns in world_legion; 195488 is the spawned Kaja'mite Deposit
 };
 
-enum TrollSpell
-{
-    SPELL_NOT_WORK = 45111,
-    SPELL_SLEEP    = 62248,
-};
-
-enum DefiantSay
-{
-    SAY_WORK_1 = 0,
-    SAY_WORK_2,
-    SAY_WORK_3,
-    SAY_WORK_4,
-    SAY_WORK_5,
-    SAY_WORK_6,
-    SAY_WORK_7,
-    SAY_WORK_8
-};
-
-#define WORK_TIMER 20000
-
+// 34830
 class npc_defiant_troll : public CreatureScript
 {
-    public:
-    npc_defiant_troll() : CreatureScript("npc_deffiant_troll") { }
+public:
+    npc_defiant_troll() : CreatureScript("npc_defiant_troll") { }
 
     CreatureAI* GetAI(Creature* creature) const override
     {
@@ -78,83 +81,105 @@ class npc_defiant_troll : public CreatureScript
 
     struct npc_defiant_trollAI : public ScriptedAI
     {
-        npc_defiant_trollAI(Creature* creature) : ScriptedAI(creature) {}
+        npc_defiant_trollAI(Creature* creature) : ScriptedAI(creature) { }
 
-        uint32 workTimer;
-        bool work;
-
-        void Reset () override
+        void Reset() override
         {
-            workTimer = 0;
-            SetNotWork();
+            rebuffTimer = 5000;
+            _shocked = false;
+            _depositGUID.Clear();
+            _miningTimer = 0;
         }
 
-        void SetNotWork()
+        void MovementInform(uint32 /*type*/, uint32 /*id*/) override
         {
-            work = false;
-            me->RemoveFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_UNK_15 | UNIT_FLAG_NOT_SELECTABLE);
-            me->CastSpell(me, SPELL_NOT_WORK, true);
-            SetEquipmentSlots(false, 0);
-            switch(urand(0, 2))
-            {
-                case 0:
-                    me->CastSpell(me, SPELL_SLEEP, true);
-                    break;
-                case 1:
-                    me->SetUInt32Value(UNIT_FIELD_EMOTE_STATE, 412);
-                    break;
-                default:
-                    me->SetUInt32Value(UNIT_FIELD_EMOTE_STATE, 10);
-                    break;
-            }
+            // Face the exact deposit we walked to, not a possibly closer neighbour.
+            if (GameObject* deposit = ObjectAccessor::GetGameObject(*me, _depositGUID))
+                me->SetFacingToObject(deposit);
+            me->HandleEmoteCommand(EMOTE_STATE_WORK_MINING);
+            me->LoadEquipment(3, true);
+            _miningTimer = 10000; // despawn 10s after mining animation starts
         }
 
-        void JustReachedHome() override
-        {
-            SetNotWork();
-        }
+        void JustReachedHome() override { }
 
         void SpellHit(Unit* caster, SpellInfo const* spell) override
         {
-            if (spell->Id == SPELL_LIGHTNING_VISUAL && caster->GetTypeId() == TYPEID_PLAYER
-                && caster->ToPlayer()->GetQuestStatus(QUEST_GOOD_HELP_IS_HARD_TO_FIND) == QUEST_STATUS_INCOMPLETE && work == false)
+            if (_shocked)
+                return;
+
+            if (!me->HasAura(SPELL_RAGE))
+                return;
+
+            if (spell->Id == SPELL_GOBLIN_BELT_SHOCKER && caster->IsPlayer() &&
+                caster->ToPlayer()->GetQuestStatus(QUEST_GOOD_HELP_IS_HARD_TO_FIND) == QUEST_STATUS_INCOMPLETE)
             {
+                _shocked = true;
+                me->RemoveFlag(UNIT_FIELD_NPC_FLAGS, UNIT_NPC_FLAG_SPELLCLICK); // hide click-cursor, one shock per creature
                 caster->ToPlayer()->KilledMonsterCredit(DEFFIANT_KILL_CREDIT, me->GetGUID());
-                sCreatureTextMgr->SendChat(me, urand(0, 7), caster->GetGUID());
-                me->HandleEmoteCommand(EMOTE_ONESHOT_ATTACK_UNARMED);
+                me->HandleEmoteCommand(EMOTE_ONESHOT_NONE);
                 me->RemoveAllAuras();
-                me->SetFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_UNK_15 | UNIT_FLAG_NOT_SELECTABLE);
-                if (GameObject* Deposit = me->FindNearestGameObject(GO_DEPOSIT, 20))
-                    me->GetMotionMaster()->MovePoint(1, Deposit->GetPositionX()-1, Deposit->GetPositionY(), Deposit->GetPositionZ());
 
-                work = true;
-                workTimer = WORK_TIMER;
+                Talk(0, caster->GetGUID()); // group 0 holds all 7 lines; SendChat picks a random one
 
-                // set working animation
-                me->SetUInt32Value(UNIT_FIELD_EMOTE_STATE, 467);
-                SetEquipmentSlots(false, urand(0, 1) == 0 ? 2202 : 2704);
+                if (GameObject* deposit = me->FindNearestGameObject(GO_DEPOSIT, 45.0f))
+                {
+                    _depositGUID = deposit->GetGUID();
+                    float x, y, z;
+                    deposit->GetContactPoint(me, x, y, z, 1.0f); // ground-corrected point on the troll side of the deposit
+                    me->GetMotionMaster()->MovePoint(1, x, y, z);
+                }
             }
         }
 
         void UpdateAI(uint32 diff) override
         {
-            //If work send working animation
-            if (work)
+            if (_shocked)
             {
-                if(workTimer > diff)
-                    workTimer -= diff;
+                if (_miningTimer == 0)
+                    return; // still walking to the deposit, mining has not started
+                if (_miningTimer > diff)
+                    _miningTimer -= diff;
                 else
                 {
-                    me->GetMotionMaster()->MoveTargetedHome();
+                    me->HandleEmoteCommand(EMOTE_STATE_NONE);
+                    me->DespawnOrUnsummon(); // respawn after DB spawntimesecs; Reset() clears _shocked
                 }
                 return;
             }
 
-            if (!UpdateVictim())
+            if (me->HasAura(SPELL_RAGE))
                 return;
 
-            DoMeleeAttackIfReady();
+            if (rebuffTimer <= diff)
+            {
+                switch (urand(0, 2))
+                {
+                    case 0:
+                        me->HandleEmoteCommand(EMOTE_STATE_EXCLAIM);
+                        break;
+                    case 1:
+                        me->HandleEmoteCommand(EMOTE_STATE_DANCE);
+                        break;
+                    case 2:
+                        me->AddAura(SPELL_SLEEP, me);
+                        break;
+                }
+
+                me->LoadEquipment(urand(1, 2), true);
+                rebuffTimer = 60000; // Rebuff again in 1 minute
+                me->NearTeleportTo(me->GetHomePosition());
+                me->AddAura(SPELL_RAGE, me);
+            }
+            else
+                rebuffTimer -= diff;
         }
+
+    private:
+        uint32 rebuffTimer;
+        bool _shocked;
+        ObjectGuid _depositGUID;
+        uint32 _miningTimer;
     };
 };
 
@@ -180,6 +205,12 @@ enum Rod_Enum
     SPELL_RESUMMON_GOBER            = 66645,
 
     EVENT_KNOCK_BACK                = 1,
+
+    // 14071 homies - forward entries used by hot rod passenger boarding
+    NPC_HOT_ROD                     = 34840,
+    NPC_IZZY_GUARD_FWD              = 34959,
+    NPC_ACE_GUARD_FWD               = 34957,
+    NPC_GOBBER_GUARD_FWD            = 34958,
 };
 
 int QuestTemplateData [4][4] = {
@@ -190,7 +221,7 @@ int QuestTemplateData [4][4] = {
     {34958, INVISIBILITY_UNK8, 66645, 2}    // GOBER
 };
 
-// Hot Rod
+// Hot Rod - ported driving logic from HavenCore 8.3.7, adapted to 7.3.5
 class npc_hot_rod : public CreatureScript
 {
     public:
@@ -201,21 +232,22 @@ class npc_hot_rod : public CreatureScript
         npc_hot_rodAI(Creature* creature) : ScriptedAI(creature) {}
 
         void Reset() override
-        { 
+        {
             events.Reset();
             events.ScheduleEvent(EVENT_KNOCK_BACK, 500);
         }
 
         EventMap events;
+        ObjectGuid _driverGuid;   // player in seat 0, remembered for follow-on-dismount
 
         void SpellHitTarget(Unit* target, SpellInfo const* spell) override
         {
             if (spell->Id != SPELL_KNOCKBACK)
                 return;
 
-            if(target->GetEntry() == NPC_HIRED_LOOTER)
+            if (target->GetEntry() == NPC_HIRED_LOOTER)
             {
-                if(!me->GetVehicleKit())
+                if (!me->GetVehicleKit())
                     return;
 
                 Unit* passanger = me->GetVehicleKit()->GetPassenger(0);
@@ -230,9 +262,7 @@ class npc_hot_rod : public CreatureScript
                     return;
 
                 player->AddItem(ITEM_STOLEN_LOOT, 1);
-                //target->CastSpell(player, SPELL_ADD_STOLEN_ITEM, true);
-                target->CastSpell(target, 3240, false);     //kill. Blizz use spell 3617, but it not fined on dbc.
-                
+                target->CastSpell(target, 3240, false);
             }
         }
 
@@ -244,7 +274,6 @@ class npc_hot_rod : public CreatureScript
             {
                 switch (eventId)
                 {
-                    // emotes only when in vehicle.
                     case EVENT_KNOCK_BACK:
                         DoCast(me, SPELL_KNOCKBACK);
                         events.ScheduleEvent(EVENT_KNOCK_BACK, 500);
@@ -252,96 +281,61 @@ class npc_hot_rod : public CreatureScript
                 }
             }
         }
-        void OnCharmed(bool apply) override
-        {
-            //AI should work all time. in original mode id't disabled
-        }
 
-        void SetVisibilityDetect(Unit* target, InvisibilityType type, bool apply)
-        {
-            if (apply)
-                target->m_invisibilityDetect.AddFlag(type);
-            else
-                target->m_invisibilityDetect.DelFlag(type);
-            target->m_invisibilityDetect.AddValue(type, apply ? 1 : -1);
-        }
+        void OnCharmed(bool /*apply*/) override { }
 
         void PassengerBoarded(Unit* who, int8 /*seatId*/, bool apply) override
         {
-            if (Player* player = who->ToPlayer())
+            if (!me->isSummon())
+                return;
+
+            if (!apply)
             {
-                Quest const* qInfo = sQuestDataStore->GetQuestTemplate(QUEST_ROLLING_WITH_MY_HOMIES);
-                ASSERT(qInfo);
+                // 14071: the player just left the Hot Rod. When the driver exits,
+                // the vehicle is dismissed and every passenger gets PassengerBoarded
+                // (apply=false) with `who` being THAT passenger (the friend), not the
+                // player. Stand them up and make them follow the player on foot so
+                // they no longer sit on the ground. They board again on the next
+                // MoveInLineOfSight when the player re-enters a Hot Rod nearby.
+                Creature* friendCrew = who->ToCreature();
+                if (!friendCrew)
+                    return;
 
-                // Enable radio. As our veh not yet has passanger we do it a little hacky.
-                if (apply)
+                uint32 entry = friendCrew->GetEntry();
+                if (entry != NPC_IZZY && entry != NPC_ACE && entry != NPC_GOBER)
+                    return;
+
+                // Seat 0 may already be empty when the vehicle is being dismissed,
+                // so prefer the driver GUID remembered at boarding time.
+                Player* player = ObjectAccessor::GetPlayer(*me, _driverGuid);
+                if (!player)
                 {
-                    // enable radio
-                    player->PlayDistanceSound(RADIO_MUSIC, player);
-
-                    // update visibility for QUEST_ROLLING_WITH_MY_HOMIES
-                    QuestStatusData* status = player->getQuestStatus(QUEST_ROLLING_WITH_MY_HOMIES);
-                    if (status)
-                    //if (itr->second.Status == QUEST_STATUS_INCOMPLETE)
-                    {
-                        std::list<Creature*> Minions;
-                        for(int j = 1; j < 4; ++j)
-                        {
-                            //if we not complite we should add visibility state for finding them
-                            if (!player->GetQuestObjectiveData(qInfo, j))
-                            {
-                                SetVisibilityDetect(player, (InvisibilityType)QuestTemplateData[j][1], true);
-                                SetVisibilityDetect(me, (InvisibilityType)QuestTemplateData[j][1], true);
-                            }else
-                            {
-                                //TMP.
-                                //Minions.clear();
-                                //player->GetAllMinionsByEntry(Minions, QuestTemplateData[j][0]);
-                                //if(Minions.empty())
-                                //    player->CastSpell(player, QuestTemplateData[j][2], true);
-                                //else
-                                //{
-                                //    if(Creature* guard = *Minions.begin())
-                                //    {
-                                //        if(me->GetVehicleKit()->HasEmptySeat(QuestTemplateData[j][3]))
-                                //            guard->EnterVehicle(me, QuestTemplateData[j][3]);
-                                //    }
-                                //}
-                            }
-                        }
-                    }
-                }else
-                {
-                    //remove radio music
-                    DoCast(who, SPELL_STOP_RADIO);
-
-                    //remove visibility for QUEST_ROLLING_WITH_MY_HOMIES
-                    for(int32 i = INVISIBILITY_UNK7; i < INVISIBILITY_UNK10; ++i)
-                        SetVisibilityDetect(player, InvisibilityType(i), false);
-
-                    //check for resumon guards
-                    QuestStatusData* status = player->getQuestStatus(QUEST_ROLLING_WITH_MY_HOMIES);
-                    if (status)
-                    //if (itr->second.Status == QUEST_STATUS_INCOMPLETE)
-                    {
-                        for(int j = 1; j < 4; ++j)
-                        {
-                            //if we not complite we should add visibility state for finding them
-                            if (player->GetQuestObjectiveData(qInfo, j))
-                            {
-                                //player->RemoveAllMinionsByFilter(QuestTemplateData[j][0]);
-                                //TMP. In some cases call crash http://pastebin.com/vcnGS701
-                                //player->CastSpell(player, QuestTemplateData[j][2], true);
-                            }
-                        }
-                    }
+                    Unit* driver = nullptr;
+                    if (Vehicle* kit = me->GetVehicleKit())
+                        driver = kit->GetPassenger(0);
+                    player = driver ? driver->ToPlayer() : nullptr;
                 }
+                if (!player)
+                    return;
 
-            }else if (!apply)
-            {
-                //remove all passangers
-                who->ToCreature()->DespawnOrUnsummon();
+                friendCrew->SetStandState(UNIT_STAND_STATE_STAND);
+                friendCrew->GetMotionMaster()->MoveFollow(player, 2.0f, friendCrew->GetFollowAngle());
+                return;
             }
+
+            Player* player = who->ToPlayer();
+            if (!player)
+                return;
+
+            // Remember the driver (seat 0) so friends can follow on dismount even
+            // after the vehicle kit has been torn down.
+            _driverGuid = player->GetGUID();
+
+            // radio music
+            player->PlayDistanceSound(RADIO_MUSIC, player);
+
+            // Static friends board by themselves from MoveInLineOfSight when the
+            // player drives close. No summoned guards / DoAction needed any more.
         }
     };
 
@@ -351,17 +345,26 @@ class npc_hot_rod : public CreatureScript
     }
 };
 
+// 34892 Ace / 34954 Gobber / 34890 Izzy - ported from HavenCore 8.3.7
 enum Friends
 {
-    NPC_IZZY        = 34890,
-    NPC_ACE         = 34892,
-    NPC_GOBER       = 34954,
+    // NPC_IZZY / NPC_ACE / NPC_GOBER are declared in Homies14071 (above) so the
+    // Hot Rod AI can use them too.
 
-    SPELL_SUMMON_IZZY               = 66600, // q.14071 sum.34959 orig.34890
-    SPELL_SUMMON_ACE                = 66597, // q.14071 sum.34957 orig.34892
-    SPELL_SUMMON_GOBER              = 66645, // q.14071 sum.34958 orig.34954
+    // quest_objectives.ObjectID for 14071 still points at the old "summon" entries.
+    // Even though we no longer summon them, KilledMonsterCredit must use these IDs.
+    NPC_IZZY_CREDIT  = 34959,
+    NPC_ACE_CREDIT   = 34957,
+    NPC_GOBER_CREDIT = 34958,
 
-    //by 46598 they sit to veh
+    // Hot Rod seats (HavenCore seatPerHomie)
+    SEAT_ACE   = 1,
+    SEAT_GOBER = 2,
+    SEAT_IZZY  = 3,
+
+    SPELL_SUMMON_IZZY   = 66600, // no longer used - kept for reference
+    SPELL_SUMMON_ACE    = 66597, // no longer used - kept for reference
+    SPELL_SUMMON_GOBER  = 66599, // no longer used - kept for reference
 };
 
 class npc_roling_friends : public CreatureScript
@@ -371,51 +374,129 @@ class npc_roling_friends : public CreatureScript
 
     struct npc_roling_friendsAI : public ScriptedAI
     {
-        npc_roling_friendsAI(Creature* creature) : ScriptedAI(creature) {}
+        npc_roling_friendsAI(Creature* creature) : ScriptedAI(creature), _detectPulseTimer(0) {}
 
-        void Reset() override {}
+        void Reset() override
+        {
+            // 7.3.5: these static friends are non-aggressive, so MoveInLineOfSight
+            // is NOT called unless we opt in. This is why driving up to the NPC
+            // previously did nothing.
+            SetCanSeeEvenInPassiveMode(true);
+        }
 
         void MoveInLineOfSight(Unit* who) override
         {
-            if (!me->IsWithinDistInMap(who, 10.0f))
+            // Already boarded -> nothing left to do (also prevents re-credit).
+            if (me->IsOnVehicle())
                 return;
 
-            if (who->GetTypeId() == TYPEID_UNIT && who->ToCreature()->IsVehicle())
-            {
-                InvisibilityType type = INVISIBILITY_GENERAL;
-                uint32 spellID = 0;
-                switch(me->GetEntry())
-                {
-                    case NPC_IZZY:  type = INVISIBILITY_UNK9; spellID = SPELL_SUMMON_IZZY;    break;
-                    case NPC_ACE:   type = INVISIBILITY_UNK7; spellID = SPELL_SUMMON_ACE;     break;
-                    case NPC_GOBER: type = INVISIBILITY_UNK8; spellID = SPELL_RESUMMON_GOBER; break;
-                    default:
-                        return;
-                }
+            // DIAG14071 showed `who` is the PLAYER (guid low, entry 0) when the
+            // player drives by, not the Hot Rod creature. Resolve the Hot Rod and
+            // its driver from either form:
+            //   a) who IS the Hot Rod vehicle  -> driver = seat 0
+            //   b) who is the player riding it -> vehicle = player->GetVehicleBase()
+            Unit* hotRod = nullptr;
+            Player* player = nullptr;
 
-                if(who->GetVehicleKit())
-                if (Unit* passanger = who->GetVehicleKit()->GetPassenger(0))
+            if (who->IsVehicle() && who->GetEntry() == NPC_HOT_ROD)
+            {
+                hotRod = who;
+                Vehicle* kit = who->GetVehicleKit();
+                Unit* driver = kit ? kit->GetPassenger(0) : nullptr;
+                player = driver ? driver->ToPlayer() : nullptr;
+            }
+            else if (Player* p = who->ToPlayer())
+            {
+                Unit* base = p->GetVehicleBase();
+                if (base && base->GetEntry() == NPC_HOT_ROD)
                 {
-                    if (Player* player = passanger->ToPlayer())
-                    {
-                        //remove visibility for plr.
-                        player->m_invisibilityDetect.DelFlag(type);
-                        player->m_invisibilityDetect.AddValue(type, -1);
-                        //summon
-                        player->CastSpell(player, spellID, true);
-                    }
+                    hotRod = base;
+                    player = p;
                 }
-                //remove visibility for vehicle
-                who->m_invisibilityDetect.DelFlag(type);
-                who->m_invisibilityDetect.AddValue(type, -1);
+            }
+
+            if (!hotRod || !player)
+                return;
+
+            // Allow both INCOMPLETE and COMPLETE: once all three friends are
+            // credited the quest flips to COMPLETE (still not turned in), and the
+            // friends must still be able to re-board after a dismount. Only a
+            // not-started / rewarded quest should block boarding.
+            QuestStatus qStatus = player->GetQuestStatus(QUEST_ROLLING_WITH_MY_HOMIES);
+            if (qStatus != QUEST_STATUS_INCOMPLETE && qStatus != QUEST_STATUS_COMPLETE)
+                return;
+
+            if (me->GetDistance(player) > 10.0f)
+                return;
+
+            Quest const* qInfo = sQuestDataStore->GetQuestTemplate(QUEST_ROLLING_WITH_MY_HOMIES);
+            if (!qInfo)
+                return;
+
+            int8 storageIndex;
+            uint32 creditEntry;
+            int8 seatId;
+            switch (me->GetEntry())
+            {
+                case NPC_IZZY:   storageIndex = OBJ_IZZY_PICKED_UP;   creditEntry = NPC_IZZY_CREDIT;  seatId = SEAT_IZZY;  break;
+                case NPC_ACE:    storageIndex = OBJ_ACE_PICKED_UP;    creditEntry = NPC_ACE_CREDIT;   seatId = SEAT_ACE;   break;
+                case NPC_GOBER:  storageIndex = OBJ_GOBBER_PICKED_UP; creditEntry = NPC_GOBER_CREDIT; seatId = SEAT_GOBER; break;
+                default:
+                    return;
+            }
+
+            // Credit the objective only once (on the first boarding). An already
+            // completed objective must NOT block re-boarding: after the player
+            // dismounts, the friend follows on foot, and when the player gets back
+            // on a Hot Rod the friend has to take its seat again. IsOnVehicle()
+            // at the top already prevents double-boarding while seated.
+            if (!player->GetQuestObjectiveData(qInfo, storageIndex))
+                player->KilledMonsterCredit(creditEntry);
+
+            // Two-in-one: the STATIC friend itself is the one that boards - no
+            // duplicate summon any more. Take the seat directly.
+            me->EnterVehicle(hotRod, seatId);
+        }
+
+        // The three detect auras (49416/49417/60922) are bound by spell_area to
+        // three different sub-areas. The core strips auras whose spell_area no
+        // longer matches on area updates - including the delayed update fired
+        // right after accepting the quest - so an OnUpdateArea hook alone misses
+        // cases and the friend appears invisible again. Pulse the auras onto any
+        // nearby player doing the quest so visibility is stable in every timing.
+        void UpdateAI(uint32 diff) override
+        {
+            _detectPulseTimer += diff;
+            if (_detectPulseTimer >= 1000)
+            {
+                _detectPulseTimer = 0;
+
+                std::list<Player*> players;
+                Trinity::AnyPlayerInObjectRangeCheck check(me, 40.0f);
+                Trinity::PlayerListSearcher<Trinity::AnyPlayerInObjectRangeCheck> searcher(me, players, check);
+                me->VisitNearbyObject(40.0f, searcher);
+
+                for (Player* player : players)
+                {
+                    // Keep the friends visible from quest accept until the actual
+                    // turn-in. Once the last objective is met the quest flips to
+                    // COMPLETE (reward pending); only REWARDED/not-started should
+                    // stop the detect auras. OnQuestReward despawns the friends.
+                    QuestStatus qStatus = player->GetQuestStatus(QUEST_ROLLING_WITH_MY_HOMIES);
+                    if (qStatus != QUEST_STATUS_INCOMPLETE && qStatus != QUEST_STATUS_COMPLETE)
+                        continue;
+
+                    if (!player->HasAura(SPELL_INVIS_DETECT_1))
+                        player->CastSpell(player, SPELL_INVIS_DETECT_1, true);
+                    if (!player->HasAura(SPELL_INVIS_DETECT_2))
+                        player->CastSpell(player, SPELL_INVIS_DETECT_2, true);
+                    if (!player->HasAura(SPELL_INVIS_DETECT_3))
+                        player->CastSpell(player, SPELL_INVIS_DETECT_3, true);
+                }
             }
         }
 
-        void UpdateAI(uint32 diff) override
-        {
-
-        }
- 
+        uint32 _detectPulseTimer;
     };
 
     CreatureAI* GetAI(Creature* creature) const override
@@ -447,11 +528,11 @@ class npc_roling_friends_guard : public CreatureScript
 
     struct npc_roling_friends_guardAI : public ScriptedAI
     {
-        npc_roling_friends_guardAI(Creature* creature) : ScriptedAI(creature) {}
+        npc_roling_friends_guardAI(Creature* creature) : ScriptedAI(creature), _boardTimer(0), _boardTries(0) {}
 
         EventMap events;
-
-        void Reset() override { events.Reset(); }
+        uint32 _boardTimer;
+        uint8 _boardTries;
 
         void OnCharmed(bool apply) override
         {
@@ -477,36 +558,57 @@ class npc_roling_friends_guard : public CreatureScript
             ScriptedAI::EnterEvadeMode();
         }
 
-        void IsSummonedBy(Unit* summoner) override
+        // Two-in-one decision (user): keep ONLY the static friends (34890/34892/
+        // 34954). These summoned copies (34957/34958/34959) are spawned by the
+        // 7.3.5 client/DB spell chain when boarding the Hot Rod; they are the
+        // unwanted "second Izzy". Remove them immediately so the static friend
+        // is the only one that boards and credits the objective.
+        void Reset() override
         {
-            me->SetReactState(REACT_AGGRESSIVE);
+            events.Reset();
+            me->DespawnOrUnsummon(0);
+        }
 
-            Player* player = summoner->ToPlayer();
-            if (!player || !player->m_movementInfo.transport.Guid)
+        void DoAction(int32 action) override
+        {
+            if (action == ACTION_HOMIES_ENTER_VEHICLE)
+                TryEnterVehicle();
+        }
+
+        void TryEnterVehicle()
+        {
+            if (!me->isSummon() || me->IsOnVehicle() || me->GetVehicle())
                 return;
 
-            player->KilledMonsterCredit(me->GetEntry(), ObjectGuid::Empty);
-            if (Unit* veh = player->GetVehicleBase())
-            {
-                uint8 seatID = 0;
-                switch(me->GetEntry())
-                {
-                    case NPC_IZZY_GUARD:  seatID = 3; break;
-                    case NPC_ACE_GUARD:   seatID = 1; break;
-                    case NPC_GOBER_GUARD: seatID = 2; break;
-                    default:
-                        return;
-                }
+            Unit* owner = me->ToTempSummon()->GetOwner();
+            if (!owner)
+                owner = me->ToTempSummon()->GetSummoner();
+            if (!owner)
+                return;
 
-                
-                if(veh->GetVehicleKit() && veh->GetVehicleKit()->HasEmptySeat(seatID))
-                {
-                    events.ScheduleEvent(EVENT_EMOTE, urand(1000, 5000));
-                    me->EnterVehicle(veh, seatID);
-                }
-                else
-                    me->ToCreature()->DespawnOrUnsummon();
+            // HavenCore uses owner->GetVehicle(): the vehicle the OWNER (player) is
+            // currently riding, i.e. the Hot Rod. GetVehicleCreatureBase() is the
+            // creature base of that vehicle - this is what EnterVehicle needs.
+            Vehicle* vehicle = owner->GetVehicle();
+            if (!vehicle || !vehicle->GetBase())
+                return;
+
+            int8 seatId;
+            switch (me->GetEntry())
+            {
+                case NPC_IZZY_GUARD:   seatId = 3; break;
+                case NPC_ACE_GUARD:    seatId = 1; break;
+                case NPC_GOBER_GUARD:  seatId = 2; break;
+                default:
+                    return;
             }
+
+            // NOTE: HavenCore 8.3.7 calls EnterVehicle directly without a
+            // HasEmptySeat() precheck. On 7.3.5 the Hot Rod's seat table may not
+            // expose seats 1/2/3 the same way, so that precheck can silently block
+            // boarding. Call EnterVehicle and let the core validate the seat.
+            events.ScheduleEvent(EVENT_EMOTE, urand(1000, 5000));
+            me->EnterVehicle(vehicle->GetBase(), seatId);
         }
 
         uint32 GenerateEmote()
@@ -528,6 +630,21 @@ class npc_roling_friends_guard : public CreatureScript
         {
              events.Update(diff);
 
+            // 7.3.5: the guard is summoned while the friend sees the Hot Rod, but at
+            // Reset() time the owner may not be seated yet, so TryEnterVehicle()
+            // finds no vehicle. Retry for a short window until it succeeds.
+            if (!me->IsOnVehicle() && !me->GetVehicle() && _boardTries < 20)
+            {
+                if (_boardTimer <= diff)
+                {
+                    _boardTimer = 500;
+                    ++_boardTries;
+                    TryEnterVehicle();
+                }
+                else
+                    _boardTimer -= diff;
+            }
+
             while (uint32 eventId = events.ExecuteEvent())
             {
                 switch (eventId)
@@ -544,7 +661,7 @@ class npc_roling_friends_guard : public CreatureScript
                 return;
             DoMeleeAttackIfReady();
         }
- 
+
     };
 
     CreatureAI* GetAI(Creature* creature) const override
@@ -1528,12 +1645,104 @@ public:
     }
 };
 
+// 14071 - ported from HavenCore 8.3.7 QuestScript::OnQuestStatusChange.
+// 7.3.5 has no QuestScript, so use PlayerScript::OnQuestAccept/OnQuestComplete.
+class player_rolling_with_my_homies : public PlayerScript
+{
+    public:
+        player_rolling_with_my_homies() : PlayerScript("player_rolling_with_my_homies") { }
+
+        void OnQuestAccept(Player* player, Quest const* quest) override
+        {
+            if (!quest || quest->GetQuestId() != QUEST_ROLLING_WITH_MY_HOMIES)
+                return;
+
+            // Make the three friends detectable while the quest is active.
+            EnsureDetectAuras(player);
+        }
+
+        // spell_area binds each detect aura to a different sub-area (49416->4767,
+        // 49417->4737, 60922->4765). The core strips auras whose spell_area no
+        // longer matches the current area in Player::UpdateAreaDependentAuras,
+        // which runs before this hook. Re-cast all three on every area change so
+        // the friends stay visible regardless of which sub-area the player enters.
+        void OnUpdateArea(Player* player, uint32 /*newArea*/) override
+        {
+            EnsureDetectAuras(player);
+        }
+
+        // 7.3.5: PlayerScript::OnQuestComplete fires from CompleteQuest(), i.e. the
+        // moment the LAST objective is met - which is exactly when the last homie
+        // boards. Dismounting here kicks them straight off again. HavenCore uses
+        // QUEST_STATUS_REWARDED (the actual turn-in); the 7.3.5 equivalent hook is
+        // OnQuestReward (fired from RewardQuest).
+        void OnQuestReward(Player* player, Quest const* quest) override
+        {
+            if (!quest || quest->GetQuestId() != QUEST_ROLLING_WITH_MY_HOMIES)
+                return;
+
+            DismountHomies(player);
+        }
+
+        void OnQuestAbandon(Player* player, Quest const* quest) override
+        {
+            if (!quest || quest->GetQuestId() != QUEST_ROLLING_WITH_MY_HOMIES)
+                return;
+
+            DismountHomies(player);
+        }
+
+    private:
+        // Re-apply the three invisibility-detect auras while the quest is active.
+        // Guarded by HasAura so it is harmless to call from both OnQuestAccept and
+        // OnUpdateArea. Keep them through COMPLETE (objectives done, reward pending)
+        // so the friends stay visible until the actual turn-in; only stop once
+        // REWARDED / not-started.
+        void EnsureDetectAuras(Player* player)
+        {
+            if (!player)
+                return;
+            QuestStatus qStatus = player->GetQuestStatus(QUEST_ROLLING_WITH_MY_HOMIES);
+            if (qStatus != QUEST_STATUS_INCOMPLETE && qStatus != QUEST_STATUS_COMPLETE)
+                return;
+
+            if (!player->HasAura(SPELL_INVIS_DETECT_1))
+                player->CastSpell(player, SPELL_INVIS_DETECT_1, true);
+            if (!player->HasAura(SPELL_INVIS_DETECT_2))
+                player->CastSpell(player, SPELL_INVIS_DETECT_2, true);
+            if (!player->HasAura(SPELL_INVIS_DETECT_3))
+                player->CastSpell(player, SPELL_INVIS_DETECT_3, true);
+        }
+
+        void DismountHomies(Player* player)
+        {
+            // Static friends are DB-spawned creatures (not minions). After the
+            // quest turn-in / abandon, take them off the Hot Rod and despawn so
+            // the normal 120s respawn brings them back to their spawn points.
+            uint32 friendEntries[] = { NPC_IZZY, NPC_ACE, NPC_GOBER };
+            for (uint32 entry : friendEntries)
+            {
+                std::list<Creature*> friends;
+                Trinity::AllCreaturesOfEntryInRange check(player, entry, 100.0f);
+                Trinity::CreatureListSearcher<Trinity::AllCreaturesOfEntryInRange> searcher(player, friends, check);
+                player->VisitNearbyObject(100.0f, searcher);
+                for (Creature* homie : friends)
+                {
+                    if (homie->IsOnVehicle())
+                        homie->ExitVehicle();
+                    homie->DespawnOrUnsummon(1000);
+                }
+            }
+        }
+};
+
 void AddSC_kezan()
 {
     new npc_defiant_troll;
-    //new npc_hot_rod();
+    new npc_hot_rod();
     new npc_roling_friends();
     new npc_roling_friends_guard();
+    new player_rolling_with_my_homies();
     new npc_bilgewater_buccaneer_click();
     new npc_bilgewater_buccaneer();
     new npc_bilgewater_buccaneer_2();
