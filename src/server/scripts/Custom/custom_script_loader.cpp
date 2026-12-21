@@ -3,9 +3,13 @@
 
 void AddSC_custom_artifact_knowledge();
 void AddSC_npc_lumber_carrier();
+void AddSC_npc_mechachicken_scene();
+void AddSC_npc_sister_goldskimmer();
 
 void AddCustomScripts()
 {
     AddSC_custom_artifact_knowledge();
     AddSC_npc_lumber_carrier();
+    AddSC_npc_mechachicken_scene();
+    AddSC_npc_sister_goldskimmer();
 }
