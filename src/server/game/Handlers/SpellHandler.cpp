@@ -160,6 +160,8 @@ void WorldSession::HandleGameObjectUse(WorldPackets::GameObject::GameObjectUse& 
             return;
         }
 
+        if (obj->GetEntry() == 201603)
+            TC_LOG_ERROR("misc", "[GO201603] HandleGameObjectUse player=%s", _player->GetName());
         obj->Use(_player);
     }
 }
@@ -167,6 +169,8 @@ void WorldSession::HandleGameObjectUse(WorldPackets::GameObject::GameObjectUse& 
 void WorldSession::HandleGameobjectReportUse(WorldPackets::GameObject::GameObjReportUse& packet)
 {
     auto go = GetPlayer()->GetMap()->GetGameObject(packet.Guid);
+    if (go && go->GetEntry() == 201603)
+        TC_LOG_ERROR("misc", "[GO201603] HandleGameobjectReportUse player=%s", _player->GetName());
     if (!go)
         return;
 

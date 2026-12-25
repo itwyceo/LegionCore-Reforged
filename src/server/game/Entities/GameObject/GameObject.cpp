@@ -1625,6 +1625,9 @@ uint32 GameObject::GetVignetteId() const
 
 void GameObject::Use(Unit* user)
 {
+    if (GetEntry() == 201603)
+        TC_LOG_ERROR("misc", "[GO201603] GameObject::Use goType=%u chestSpell=%u", GetGoType(), GetGOInfo()->chest.spell);
+
     // by default spell caster is user
     Unit* spellCaster = user;
     uint32 spellId = 0;
