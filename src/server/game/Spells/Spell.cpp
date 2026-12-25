@@ -3957,6 +3957,11 @@ SpellCastResult Spell::prepare(SpellCastTargets const* targets)
             m_casttime = m_spellInfo->CalcCastTime(m_caster, this);
     }
 
+    // 201603 "Replacement Parts" uses the instant Opening (61437) spell; give it a 1.5s cast
+    // so the client shows the "Collecting" cast bar declared by castBarCaption before loot is sent.
+    if (m_spellInfo->Id == 61437 && m_targets.GetGOTarget() && m_targets.GetGOTarget()->GetEntry() == 201603)
+        m_casttime = 1500;
+
     if (m_caster->IsPlayer())
     { 
         m_caster->ToPlayer()->SetSpellModTakingSpell(this, false);
