@@ -627,6 +627,11 @@ void WorldSession::HandleQuestLogRemoveQuest(WorldPackets::Quest::QuestLogRemove
 
             for (QuestObjective const& obj : quest->Objectives)
             {
+                // Quest objective items (e.g. 49752 for 24488) are granted by loot, not by
+                // StartItem/ItemDrop, so TakeQuestSourceItem does not remove them on abandon.
+                if (obj.Type == QUEST_OBJECTIVE_ITEM && !(quest->FlagsEx & QUEST_FLAGS_EX_KEEP_ADDITIONAL_ITEMS))
+                    player->DestroyItemCount(obj.ObjectID, 9999, true, true);
+
                 if (obj.Type == QUEST_OBJECTIVE_COMPLETE_CRITERIA_TREE)
                     if (CriteriaTree const* tree = sAchievementMgr->GetCriteriaTree(obj.ObjectID))
                         for (CriteriaTree const* node : tree->Children)
