@@ -23,6 +23,14 @@ if(WITHOUT_GIT)
   # No valid git commit date, use today
   string(TIMESTAMP rev_date_fallback "%Y-%m-%d %H:%M:%S" UTC)
 else()
+  # genrev.cmake is also run in CMake script mode (-P) by the revision_data.h
+  # custom target, where CMakeCache is NOT loaded and find_package(Git) from
+  # the top-level CMakeLists.txt did not run. Locate git here so the version
+  # string reflects the real commit instead of falling back to 1970/Archived.
+  if(NOT GIT_EXECUTABLE)
+    find_package(Git 1.7)
+  endif()
+
   if(GIT_EXECUTABLE)
     # Create a revision-string that we can use
     execute_process(
