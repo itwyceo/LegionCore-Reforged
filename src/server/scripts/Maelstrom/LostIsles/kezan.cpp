@@ -25,6 +25,7 @@ start q14116 spell - 59087 phase 8
 #include "CreatureTextMgr.h"
 #include "Vehicle.h"
 #include "QuestData.h"
+#include <unordered_set>
 
 enum Kezan_quests
 {
@@ -54,6 +55,14 @@ enum Homies14071
     SPELL_INVIS_DETECT_1 = 49416, // Ace
     SPELL_INVIS_DETECT_2 = 49417, // Gobber
     SPELL_INVIS_DETECT_3 = 60922, // Izzy
+
+    // static friends' invisibility auras (creature_template_addon.auras) - the
+    // source of the visible white aura on them before they board
+    SPELL_INVIS_ACE   = 66403,
+    SPELL_INVIS_GOBER = 66404,
+    SPELL_INVIS_IZZY  = 66405,
+
+    ITEM_HOT_ROD_KEYS = 46856, // quest_template.StartItem for 14071
 
     ACTION_HOMIES_ENTER_VEHICLE = 1,
 };
@@ -190,6 +199,7 @@ enum Rod_Enum
     GOBLIN_ZONE_MUSIC               = 15962,
 
     NPC_HIRED_LOOTER                = 35234,
+    NPC_KEZAN_CITIZEN               = 35075,
     ITEM_STOLEN_LOOT                = 47530,
     SPELL_ADD_STOLEN_ITEM           = 67041,
 
@@ -221,6 +231,35 @@ int QuestTemplateData [4][4] = {
     {34958, INVISIBILITY_UNK8, 66645, 2}    // GOBER
 };
 
+// Kezan Citizen (35075): Hot Rod's periodic SPELL_KNOCKBACK (66301) flings
+// nearby citizens away from their spawn. Keep the knockback visual, then have
+// them run back to their exact home position via HomeMovementGenerator.
+// The pending set avoids queueing a new return event on every 500ms knockback tick.
+static std::unordered_set<ObjectGuid> sCitizenReturnPending;
+
+class CitizenReturnHomeEvent : public BasicEvent
+{
+    public:
+        explicit CitizenReturnHomeEvent(Creature* creature) : _creature(creature) { }
+
+        bool Execute(uint64 /*currTime*/, uint32 /*diff*/) override
+        {
+            if (_creature)
+            {
+                _creature->GetMotionMaster()->Clear();
+                _creature->StopMoving();
+                _creature->ClearUnitState(UNIT_STATE_ROOT | UNIT_STATE_STUNNED | UNIT_STATE_DISTRACTED);
+                _creature->SetWalk(false);
+                _creature->GetMotionMaster()->MoveTargetedHome();
+                sCitizenReturnPending.erase(_creature->GetGUID());
+            }
+            return true;
+        }
+
+    private:
+        Creature* _creature;
+};
+
 // Hot Rod - ported driving logic from HavenCore 8.3.7, adapted to 7.3.5
 class npc_hot_rod : public CreatureScript
 {
@@ -244,6 +283,15 @@ class npc_hot_rod : public CreatureScript
         {
             if (spell->Id != SPELL_KNOCKBACK)
                 return;
+
+            if (target->GetEntry() == NPC_KEZAN_CITIZEN)
+            {
+                if (Creature* citizen = target->ToCreature())
+                {
+                    if (sCitizenReturnPending.insert(citizen->GetGUID()).second)
+                        citizen->m_Events.AddEvent(new CitizenReturnHomeEvent(citizen), citizen->m_Events.CalculateTime(2000));
+                }
+            }
 
             if (target->GetEntry() == NPC_HIRED_LOOTER)
             {
@@ -291,6 +339,12 @@ class npc_hot_rod : public CreatureScript
 
             if (!apply)
             {
+                // Stop the looping radio music as soon as the driver leaves the
+                // Hot Rod (also fires when the vehicle is dismissed on turn-in).
+                // HavenCore only starts the radio from spell 66299, never on board.
+                if (Player* driver = who->ToPlayer())
+                    driver->PlayDistanceSound(GOBLIN_ZONE_MUSIC, driver);
+
                 // 14071: the player just left the Hot Rod. When the driver exits,
                 // the vehicle is dismissed and every passenger gets PassengerBoarded
                 // (apply=false) with `who` being THAT passenger (the friend), not the
@@ -318,8 +372,32 @@ class npc_hot_rod : public CreatureScript
                 if (!player)
                     return;
 
+                // Give each friend its own slot in a loose V formation behind the
+                // player. All three previously used GetFollowAngle() (PET_FOLLOW_ANGLE)
+                // with the same distance, so they stacked on one spot.
+                float followDist = 2.5f;
+                float followAngle = float(M_PI);
+                switch (entry)
+                {
+                    case NPC_ACE:
+                        followDist = 2.5f;
+                        followAngle = float(M_PI - 0.7f);   // rear-left
+                        break;
+                    case NPC_IZZY:
+                        followDist = 3.2f;
+                        followAngle = float(M_PI);          // directly behind
+                        break;
+                    case NPC_GOBER:
+                        followDist = 2.5f;
+                        followAngle = float(M_PI + 0.7f);   // rear-right
+                        break;
+                    default:
+                        break;
+                }
+
                 friendCrew->SetStandState(UNIT_STAND_STATE_STAND);
-                friendCrew->GetMotionMaster()->MoveFollow(player, 2.0f, friendCrew->GetFollowAngle());
+                friendCrew->SetFollowAngle(followAngle);
+                friendCrew->GetMotionMaster()->MoveFollow(player, followDist, followAngle);
                 return;
             }
 
@@ -331,8 +409,8 @@ class npc_hot_rod : public CreatureScript
             // after the vehicle kit has been torn down.
             _driverGuid = player->GetGUID();
 
-            // radio music
-            player->PlayDistanceSound(RADIO_MUSIC, player);
+            // No radio here: HavenCore only plays RADIO_MUSIC from spell 66299,
+            // so accepting the quest / boarding the Hot Rod stays silent.
 
             // Static friends board by themselves from MoveInLineOfSight when the
             // player drives close. No summoned guards / DoAction needed any more.
@@ -452,6 +530,17 @@ class npc_roling_friends : public CreatureScript
             // at the top already prevents double-boarding while seated.
             if (!player->GetQuestObjectiveData(qInfo, storageIndex))
                 player->KilledMonsterCredit(creditEntry);
+
+            // Remove the invisibility aura (white visual) once this friend is
+            // picked up. It is restored on quest abandon so re-accepting shows
+            // the white aura again until the friend boards.
+            switch (me->GetEntry())
+            {
+                case NPC_IZZY:  me->RemoveAurasDueToSpell(SPELL_INVIS_IZZY);  break;
+                case NPC_ACE:   me->RemoveAurasDueToSpell(SPELL_INVIS_ACE);   break;
+                case NPC_GOBER: me->RemoveAurasDueToSpell(SPELL_INVIS_GOBER); break;
+                default: break;
+            }
 
             // Two-in-one: the STATIC friend itself is the one that boards - no
             // duplicate summon any more. Take the seat directly.
@@ -1657,8 +1746,10 @@ class player_rolling_with_my_homies : public PlayerScript
             if (!quest || quest->GetQuestId() != QUEST_ROLLING_WITH_MY_HOMIES)
                 return;
 
-            // Make the three friends detectable while the quest is active.
+            // Make the three friends detectable while the quest is active, and
+            // restore the white invisibility aura on friends not yet picked up.
             EnsureDetectAuras(player);
+            RestoreFriendInvisibility(player);
         }
 
         // spell_area binds each detect aura to a different sub-area (49416->4767,
@@ -1681,7 +1772,9 @@ class player_rolling_with_my_homies : public PlayerScript
             if (!quest || quest->GetQuestId() != QUEST_ROLLING_WITH_MY_HOMIES)
                 return;
 
-            DismountHomies(player);
+            DismountHomies(player, false);
+            RemoveHotRodKeys(player);
+            StopRadio(player);
         }
 
         void OnQuestAbandon(Player* player, Quest const* quest) override
@@ -1689,10 +1782,62 @@ class player_rolling_with_my_homies : public PlayerScript
             if (!quest || quest->GetQuestId() != QUEST_ROLLING_WITH_MY_HOMIES)
                 return;
 
-            DismountHomies(player);
+            // Abandon: put the static friends straight back at their spawn points
+            // instead of despawning them and waiting for the 120s respawn timer.
+            DismountHomies(player, true);
+            RemoveHotRodKeys(player);
+            RestoreFriendInvisibility(player);
+            StopRadio(player);
         }
 
     private:
+        // Restore the Kezan zone music so the looping Hot Rod radio never lingers
+        // after turn-in or abandon.
+        void StopRadio(Player* player)
+        {
+            if (player)
+                player->PlayDistanceSound(GOBLIN_ZONE_MUSIC, player);
+        }
+
+        // Restore the white invisibility aura on the three static friends when
+        // the quest is abandoned / re-accepted, so it shows again until they board.
+        void RestoreFriendInvisibility(Player* player)
+        {
+            if (!player)
+                return;
+
+            struct FriendInvis { uint32 entry; uint32 spell; } friends[] =
+            {
+                { NPC_IZZY,  SPELL_INVIS_IZZY  },
+                { NPC_ACE,   SPELL_INVIS_ACE   },
+                { NPC_GOBER, SPELL_INVIS_GOBER }
+            };
+
+            for (auto const& f : friends)
+            {
+                std::list<Creature*> creatures;
+                Trinity::AllCreaturesOfEntryInRange check(player, f.entry, 500.0f);
+                Trinity::CreatureListSearcher<Trinity::AllCreaturesOfEntryInRange> searcher(player, creatures, check);
+                player->VisitNearbyObject(500.0f, searcher);
+                for (Creature* homie : creatures)
+                    if (!homie->HasAura(f.spell))
+                        homie->AddAura(f.spell, homie);
+            }
+        }
+
+        // 14071 StartItem (46856) is handed out on accept; make sure the Hot Rod
+        // keys are gone on both turn-in and abandon even if the core's automatic
+        // TakeQuestSourceItem path did not remove them.
+        void RemoveHotRodKeys(Player* player)
+        {
+            if (!player)
+                return;
+
+            uint32 count = player->GetItemCount(ITEM_HOT_ROD_KEYS, false);
+            if (count)
+                player->DestroyItemCount(ITEM_HOT_ROD_KEYS, count, true, true);
+        }
+
         // Re-apply the three invisibility-detect auras while the quest is active.
         // Guarded by HasAura so it is harmless to call from both OnQuestAccept and
         // OnUpdateArea. Keep them through COMPLETE (objectives done, reward pending)
@@ -1714,11 +1859,12 @@ class player_rolling_with_my_homies : public PlayerScript
                 player->CastSpell(player, SPELL_INVIS_DETECT_3, true);
         }
 
-        void DismountHomies(Player* player)
+        void DismountHomies(Player* player, bool resetToSpawn)
         {
-            // Static friends are DB-spawned creatures (not minions). After the
-            // quest turn-in / abandon, take them off the Hot Rod and despawn so
-            // the normal 120s respawn brings them back to their spawn points.
+            // Static friends are DB-spawned creatures (not minions).
+            // On turn-in: take them off the Hot Rod and despawn as before.
+            // On abandon: return them immediately to their DB spawn point so the
+            // player does not have to wait for the normal respawn timer.
             uint32 friendEntries[] = { NPC_IZZY, NPC_ACE, NPC_GOBER };
             for (uint32 entry : friendEntries)
             {
@@ -1730,7 +1876,19 @@ class player_rolling_with_my_homies : public PlayerScript
                 {
                     if (homie->IsOnVehicle())
                         homie->ExitVehicle();
-                    homie->DespawnOrUnsummon(1000);
+
+                    if (resetToSpawn)
+                    {
+                        // ExitVehicle() schedules MoveFollow on the player; clear
+                        // it and restore the creature to its original spawn state.
+                        homie->GetMotionMaster()->Clear();
+                        homie->GetMotionMaster()->MoveIdle();
+                        homie->SetStandState(UNIT_STAND_STATE_STAND);
+                        Position const& home = homie->GetHomePosition();
+                        homie->NearTeleportTo(home.GetPositionX(), home.GetPositionY(), home.GetPositionZ(), home.GetOrientation());
+                    }
+                    else
+                        homie->DespawnOrUnsummon(1000);
                 }
             }
         }
