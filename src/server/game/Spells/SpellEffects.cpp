@@ -3397,6 +3397,9 @@ void Spell::SendLoot(ObjectGuid const& guid, LootType loottype)
     if (!player)
         return;
 
+    if (gameObjTarget && gameObjTarget->GetEntry() == 201603)
+        TC_LOG_ERROR("misc", "[GO201603] Spell::SendLoot spellId=%u lootType=%u", m_spellInfo ? m_spellInfo->Id : 0, uint32(loottype));
+
     if (gameObjTarget)
     {
         // Players shouldn't be able to loot gameobjects that are currently despawned
@@ -3545,6 +3548,9 @@ void Spell::EffectOpenLock(SpellEffIndex effIndex)
         else if (gameObjTarget->GetGOInfo()->type == GAMEOBJECT_TYPE_GOOBER && sOutdoorPvPMgr->HandleOpenGo(player, gameObjTarget->GetGUID()) ||
             gameObjTarget->GetGOInfo()->type == GAMEOBJECT_TYPE_NEW_FLAG_DROP && sOutdoorPvPMgr->HandleOpenGo(player, gameObjTarget->GetGUID()))
             return;
+
+        if (gameObjTarget->GetEntry() == 201603)
+            TC_LOG_ERROR("misc", "[GO201603] EffectOpenLock spellId=%u", m_spellInfo->Id);
 
         lockId = goInfo->GetLockId();
         xpLevel = goInfo->GetXpLevel();
