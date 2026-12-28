@@ -2190,6 +2190,17 @@ void Unit::CalculateSpellDamageTaken(SpellNonMeleeDamage* damageInfo, float dama
     if (!victim || !victim->IsAlive())
         return;
 
+    // Quest 14070 - Bruno Flameretardant (34835): Burning Weapon fire damage is
+    // disproportionately high for a level 3 debtor, scale it down to 50%.
+    if (damageInfo->attacker && damageInfo->attacker->GetEntry() == 34835 &&
+        (damageInfo->schoolMask & SPELL_SCHOOL_MASK_FIRE))
+        damage *= 0.50f;
+
+    // Quest 14070 - 34878 Frostbolt (9672): scale down to 50%.
+    if (damageInfo->attacker && damageInfo->attacker->GetEntry() == 34878 &&
+        spellInfo && spellInfo->Id == 9672)
+        damage *= 0.50f;
+
     if (damage > 0)
         damage *= Unit::GetDamageVariance();
 
