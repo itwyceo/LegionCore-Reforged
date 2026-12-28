@@ -8029,8 +8029,6 @@ void AuraEffect::HandlePeriodicDamageAurasTick(Unit* target, Unit* caster, Spell
 
     damage = caster->InterceptionOfDamage(target, dmg, m_spellInfo->GetSchoolMask());
 
-    TC_LOG_INFO("spells", "PeriodicTick: Caster %u attacked %u dmg %f damage %i GetId %u absorb %u", GetCasterGUID().GetGUIDLow(), target->GetGUIDLow(), dmg, damage, GetId(), absorb);
-
     caster->DealDamageMods(target, damage, &absorb, GetSpellInfo(), GetBase()->GetTriggeredCastFlags() & TRIGGERED_CASTED_BY_AREATRIGGER);
 
     DamageInfo dmgInfoProc = DamageInfo(caster, target, damage, GetSpellInfo(), SpellSchoolMask(GetSpellInfo()->GetMisc(m_diffMode)->MiscData.SchoolMask), SPELL_DIRECT_DAMAGE, damageBeforeHit);
@@ -8137,8 +8135,6 @@ void AuraEffect::HandlePeriodicWeaponPercentDamageAurasTick(Unit* target, Unit* 
     caster->CalcAbsorbResist(target, GetSpellInfo()->GetSchoolMask(), DOT, dmg, &absorb, &resist, GetSpellInfo());
 
     damage = caster->InterceptionOfDamage(target, dmg, m_spellInfo->GetSchoolMask());
-
-    TC_LOG_INFO("spells", "PeriodicTick: Caster %u attacked %u damage %u GetId %u absorb %u", GetCasterGUID().GetGUIDLow(), target->GetGUIDLow(), damage, GetId(), absorb);
 
     caster->DealDamageMods(target, damage, &absorb, GetSpellInfo(), GetBase()->GetTriggeredCastFlags() & TRIGGERED_CASTED_BY_AREATRIGGER);
 
