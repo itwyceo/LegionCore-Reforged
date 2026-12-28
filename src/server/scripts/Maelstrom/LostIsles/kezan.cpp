@@ -237,6 +237,21 @@ int QuestTemplateData [4][4] = {
 // The pending set avoids queueing a new return event on every 500ms knockback tick.
 static std::unordered_set<ObjectGuid> sCitizenReturnPending;
 
+// Kezan Citizen (35075) random quotes when run over by the Hot Rod (added in 4.0.3a).
+// These are BroadcastText.db2 IDs, so Creature::Say() resolves the text/sound
+// directly without requiring creature_text rows.
+static uint32 const sCitizenQuotes[] =
+{
+    35314, // I'll get you, $n!
+    35316, // The Trade Prince will hear about this, $n!
+    35311, // Learn how to drive you maniac!
+    35310, // Watch where you're going!
+    35313, // My neck! I'm gonna sue!
+    35312, // Ouch!
+    35315, // You're a public nuisance, $n!
+    35309  // You're gonna hear from my lawyer!
+};
+
 class CitizenReturnHomeEvent : public BasicEvent
 {
     public:
@@ -288,8 +303,20 @@ class npc_hot_rod : public CreatureScript
             {
                 if (Creature* citizen = target->ToCreature())
                 {
+                    // Only on the first knockback of each fling, so the 500ms
+                    // periodic knockback does not spam the chat window.
                     if (sCitizenReturnPending.insert(citizen->GetGUID()).second)
+                    {
+                        ObjectGuid driverGuid = ObjectGuid::Empty;
+                        if (me->GetVehicleKit())
+                        {
+                            if (Unit* driver = me->GetVehicleKit()->GetPassenger(0))
+                                driverGuid = driver->GetGUID();
+                        }
+
+                        citizen->Say(sCitizenQuotes[urand(0, sizeof(sCitizenQuotes) / sizeof(sCitizenQuotes[0]) - 1)], 0, driverGuid);
                         citizen->m_Events.AddEvent(new CitizenReturnHomeEvent(citizen), citizen->m_Events.CalculateTime(2000));
+                    }
                 }
             }
 
