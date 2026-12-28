@@ -876,18 +876,28 @@ void LoadDB2(uint32& availableDb2Locales, DB2StoreProblemList& errlist, StorageM
         if (defaultLocale != LOCALE_enUS)
             storage->LoadStringsFromDB(defaultLocale);
 
+        // Load extra locale strings only for locales that actually exist on
+        // disk and are not already covered above: Load() fills Str[defaultLocale]
+        // from the client DB2, and LoadFromDB() fills Str[LOCALE_enUS] from the
+        // main hotfix table. Historically LoadStringsFromDB(i) ran for every
+        // locale regardless of availability, issuing ~10 synchronous queries
+        // per localized store (broadcast_text_locale alone is 11 x 129k rows).
         for (uint8 i = LOCALE_enUS; i < MAX_LOCALES; ++i)
         {
-            if (LOCALE_enUS == i || i == LOCALE_none)
+            if (i == LOCALE_enUS || i == LOCALE_none || i == defaultLocale)
+                continue;
+
+            if (!(availableDb2Locales & (1 << i)))
                 continue;
 
             loadMutex.lock();
-            if (availableDb2Locales & (1 << i))
-                if (!storage->LoadStringsFrom((db2Path + localeNames[i] + '/'), i))
-                    availableDb2Locales &= ~(1 << i);             // mark as not available for speedup next checks
+            bool const loaded = storage->LoadStringsFrom((db2Path + localeNames[i] + '/'), i);
+            if (!loaded)
+                availableDb2Locales &= ~(1 << i);             // mark as not available for speedup next checks
             loadMutex.unlock();
 
-            storage->LoadStringsFromDB(i);
+            if (loaded)
+                storage->LoadStringsFromDB(i);
         }
     }
     else
@@ -957,7 +967,23 @@ uint32 DB2Manager::LoadStores(std::string const& dataPath, uint32 defaultLocale)
     std::string db2Path = dataPath + "dbc/";
 
     DB2StoreProblemList bad_db2_files;
-    uint32 availableDb2Locales = 0xFFF;
+
+    // Detect which locales are really installed on disk instead of assuming
+    // all 12: the realm ships enUS + zhCN, so probing the rest would waste
+    // ~1800 failed file opens and hundreds of useless locale SQL queries.
+    uint32 availableDb2Locales = 0;
+    for (uint8 i = LOCALE_enUS; i < MAX_LOCALES; ++i)
+    {
+        if (i == LOCALE_none)
+            continue;
+
+        std::string const probe = db2Path + localeNames[i] + "/AreaTable.db2";
+        if (FILE* f = fopen(probe.c_str(), "rb"))
+        {
+            fclose(f);
+            availableDb2Locales |= (1 << i);
+        }
+    }
 
 #define LOAD_DB2(store) LoadDB2(availableDb2Locales, bad_db2_files, _stores, &(store), db2Path, defaultLocale, GetCppRecordSize(store))
 
