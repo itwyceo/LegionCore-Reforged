@@ -1268,6 +1268,13 @@ SpellInfo::SpellInfo(SpellInfoLoadHelper const& data, SpellEntry const* spellEnt
     Cooldowns.CategoryRecoveryTime = _cooldowns ? _cooldowns->CategoryRecoveryTime : 0;
     Cooldowns.StartRecoveryTime = _cooldowns ? _cooldowns->StartRecoveryTime : 0;
 
+    // Quest 24502 vehicle abilities have no RecoveryTime in 7.3.5 DB2; give them
+    // cooldowns so the vehicle action bar shows a cooldown timer.
+    if (Id == 83721)
+        Cooldowns.RecoveryTime = 4000;
+    else if (Id == 69992)
+        Cooldowns.RecoveryTime = 1500;
+
     SpellEquippedItemsEntry const* _equipped = data.EquippedItems;
     EquippedItemClass = _equipped ? _equipped->EquippedItemClass : -1;
     EquippedItemSubClassMask = _equipped ? _equipped->EquippedItemSubclass : -1;

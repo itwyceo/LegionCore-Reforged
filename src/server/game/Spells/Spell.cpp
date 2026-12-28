@@ -1060,6 +1060,29 @@ void Spell::SelectImplicitAreaTargets(SpellEffIndex effIndex, SpellImplicitTarge
 
     SearchAreaTargets(targets, radius, center, referer, targetType.GetObjectType(), targetType.GetCheckType(), m_spellInfo->Effects[effIndex]->ImplicitTargetConditions, allowTargetObjSize);
 
+    // Quest 24502 (Kezan Footbomb): 69993 (Footbomb Impact) is a 3-yard dummy
+    // AoE. With the shark wave packed tightly, a single 69992 throw can select
+    // two sharks and play the footbomb impact twice. Keep only the nearest
+    // target so one throw always produces exactly one footbomb.
+    if (m_spellInfo->Id == 69993 && targets.size() > 1)
+    {
+        WorldObject* nearest = nullptr;
+        float nearestDist = 0.0f;
+        for (WorldObject* target : targets)
+        {
+            float dist = target->GetExactDist(center);
+            if (!nearest || dist < nearestDist)
+            {
+                nearestDist = dist;
+                nearest = target;
+            }
+        }
+
+        targets.clear();
+        if (nearest)
+            targets.push_back(nearest);
+    }
+
     TC_LOG_DEBUG("spells", "Spell::SelectImplicitAreaTargets %u, radius %f, GetObjectType %u, targets count %zu, effIndex %i",
         m_spellInfo->Id, radius, targetType.GetObjectType(), targets.size(), effIndex);
 
@@ -4993,10 +5016,23 @@ void Spell::_handle_finish_phase()
 
 void Spell::SendSpellCooldown()
 {
-    if (!m_caster->IsPlayer())
-        return;
+    Player* _player = nullptr;
+    if (m_caster->IsPlayer())
+        _player = m_caster->ToPlayer();
+    else if (Vehicle* vehicle = m_caster->GetVehicleKit())
+    {
+        // Vehicle casters (e.g. quest 24502 37179) must forward cooldowns to the
+        // controlling passenger so the action bar receives SMSG_SPELL_COOLDOWN.
+        for (SeatMap::const_iterator itr = vehicle->Seats.begin(); itr != vehicle->Seats.end(); ++itr)
+            if (itr->second.unit && itr->second.unit->IsPlayer())
+            {
+                _player = itr->second.unit->ToPlayer();
+                break;
+            }
+    }
 
-    Player* _player = (Player*)m_caster;
+    if (!_player)
+        return;
 
     uint32 itemEntry = 0;
 
@@ -5031,6 +5067,22 @@ void Spell::SendSpellCooldown()
                 _player->SendSpellCooldown(spellId, 0, left);
             }
         });
+    }
+
+    // Vehicle abilities 83721 / 69992 have no RecoveryTime in the 7.3.5 client DB2,
+    // so the client cannot animate the icon from SMSG_SPELL_COOLDOWN_EVENT. Send an explicit
+    // SMSG_SPELL_COOLDOWN to the passenger for both the vehicle and player caster GUIDs.
+    if (!m_caster->IsPlayer() && (m_spellInfo->Id == 83721 || m_spellInfo->Id == 69992) && m_spellInfo->Cooldowns.RecoveryTime > 0)
+    {
+        ObjectGuid casterGuids[2] = { m_caster->GetGUID(), _player->GetGUID() };
+        for (ObjectGuid const& casterGuid : casterGuids)
+        {
+            WorldPackets::Spells::SpellCooldown cooldowns;
+            cooldowns.Caster = casterGuid;
+            cooldowns.Flags = 0;
+            cooldowns.SpellCooldowns.emplace_back(m_spellInfo->Id, m_spellInfo->Cooldowns.RecoveryTime);
+            _player->SendDirectMessage(cooldowns.Write());
+        }
     }
 }
 
@@ -10868,6 +10920,12 @@ bool WorldObjectSpellTargetCheck::operator()(WorldObject* target)
             case TARGET_CHECK_ENEMY:
                 if (unitTarget->isTotem())
                     return false;
+                // Quest 24502: the 37179 vehicle and the 37114 sharks share
+                // faction 2204, so TARGET_CHECK_ENEMY rejects every shark for
+                // 83721. Bypass only the hostility check for this spell/shark
+                // pair; distance, LOS, alive and visibility checks still apply.
+                if (_spellInfo->Id == 83721 && unitTarget->GetEntry() == 37114)
+                    break;
                 if (!_caster->_IsValidAttackTarget(unitTarget, _spellInfo))
                     return false;
                 break;
