@@ -23,6 +23,25 @@ if(MSVC)
   add_compile_options(/utf-8)
 endif()
 
+# MSVC whole-program optimization (LTCG) for Release builds, with incremental
+# LTCG so single-file edits only re-optimize affected objects instead of the
+# whole program. /OPT:REF and /OPT:ICF are intentionally omitted: they force a
+# full link and defeat /LTCG:INCREMENTAL.
+# Configure with -DENABLE_LTCG=OFF for the fastest possible incremental builds.
+option(ENABLE_LTCG "Enable MSVC whole-program optimization (incremental LTCG)" ON)
+if(MSVC AND ENABLE_LTCG)
+  foreach(_cfg CMAKE_CXX_FLAGS_RELEASE CMAKE_CXX_FLAGS_MINSIZEREL CMAKE_CXX_FLAGS_RELWITHDEBINFO)
+    if(NOT ${_cfg} MATCHES "/GL")
+      set(${_cfg} "${${_cfg}} /GL")
+    endif()
+  endforeach()
+  foreach(_cfg CMAKE_EXE_LINKER_FLAGS_RELEASE CMAKE_EXE_LINKER_FLAGS_MINSIZEREL CMAKE_EXE_LINKER_FLAGS_RELWITHDEBINFO)
+    if(NOT ${_cfg} MATCHES "/LTCG")
+      set(${_cfg} "${${_cfg}} /LTCG:INCREMENTAL")
+    endif()
+  endforeach()
+endif()
+
 # CMake policies (can not be handled elsewhere)
 cmake_policy(SET CMP0005 NEW)
 cmake_policy(SET CMP0043 NEW) # Ignore COMPILE_DEFINITIONS_<Config> properties
