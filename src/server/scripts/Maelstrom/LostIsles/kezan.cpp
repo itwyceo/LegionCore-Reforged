@@ -2241,12 +2241,13 @@ class player_rolling_with_my_homies : public PlayerScript
         }
 };
 
-// 14113 / 14153 - Life of the Party: the Awesome Party Ensemble visual.
-// 66908 (Awesome Party Ensemble) is only the set-bonus / OverrideSpells aura
-// that grants the party abilities; it carries no model itself. The actual
-// dressed-up look comes from the gender-specific 66927/66928 "Life of the
-// Party: Outfit" spells (which also holster weapons) plus the quest outfit
-// items from ItemSet 842 (with real ItemDisplayInfo models in 7.3.5 client DB2).
+// 14113 / 14153 - Life of the Party: the Awesome Party Ensemble.
+// Blizzard implements 66908 (Awesome Party Ensemble) as the 3-piece bonus of
+// ItemSet 842 (ItemSetSpell 2764, Threshold=3), applied natively by the core's
+// AddItemsSetItem -> ApplyEquipSpell. 66927/66928 (Life of the Party: Outfit -
+// Female/Male) holster the weapons; the dressed-up look comes from equipping the
+// three set pieces: Cool Shades (47163/47164, head), Dress / Jacket and Pants
+// (47166/47165, chest) and Shiny Bling (47045, neck).
 enum KezanPartyEnsemble
 {
     QUEST_LIFE_OF_THE_PARTY_MALE      = 14113,
@@ -2255,6 +2256,7 @@ enum KezanPartyEnsemble
     SPELL_LOTP_OUTFIT_FEMALE          = 66927,
     SPELL_LOTP_OUTFIT_MALE            = 66928,
 
+    ITEM_LOTP_NECK                    = 47045, // Shiny Bling (hotfixed to neck, ItemSet 842)
     ITEM_LOTP_HEAD_FEMALE             = 47163, // [UNUSED]Cool Shades
     ITEM_LOTP_DRESS_FEMALE            = 47166, // [UNUSED]Dress
     ITEM_LOTP_HEAD_MALE               = 47164, // [UNUSED]Cool Shades
@@ -2274,6 +2276,7 @@ class player_kezan_party_ensemble : public PlayerScript
             // Keep the gear worn before the party so it can be restored on turn-in / abandon.
             _originalGear[player->GetGUID()] = {
                 GetEquipmentEntry(player, EQUIPMENT_SLOT_HEAD),
+                GetEquipmentEntry(player, EQUIPMENT_SLOT_NECK),
                 GetEquipmentEntry(player, EQUIPMENT_SLOT_CHEST)
             };
 
@@ -2281,6 +2284,7 @@ class player_kezan_party_ensemble : public PlayerScript
             player->CastSpell(player, female ? SPELL_LOTP_OUTFIT_FEMALE : SPELL_LOTP_OUTFIT_MALE, true);
             EquipCostumeItem(player, female ? ITEM_LOTP_HEAD_FEMALE : ITEM_LOTP_HEAD_MALE);
             EquipCostumeItem(player, female ? ITEM_LOTP_DRESS_FEMALE : ITEM_LOTP_JACKET_MALE);
+            EquipCostumeItem(player, ITEM_LOTP_NECK);
         }
 
         void OnQuestReward(Player* player, Quest const* quest) override
@@ -2312,10 +2316,27 @@ class player_kezan_party_ensemble : public PlayerScript
             return 0;
         }
 
+        static void EquipItem(Player* player, Item* item)
+        {
+            if (!item || item->IsEquipped())
+                return;
+
+            uint16 equipDest = NULL_SLOT;
+            if (player->CanEquipItem(NULL_SLOT, equipDest, item, true) == EQUIP_ERR_OK)
+            {
+                player->SwapItem(item->GetPos(), equipDest);
+                player->AutoUnequipOffhandIfNeed();
+            }
+        }
+
         static void EquipCostumeItem(Player* player, uint32 itemId)
         {
-            if (player->GetItemByEntry(itemId))
+            // Shiny Bling is a quest item bought in 14109/14110; reuse it instead of creating a duplicate.
+            if (Item* existing = player->GetItemByEntry(itemId))
+            {
+                EquipItem(player, existing);
                 return;
+            }
 
             ItemPosCountVec dest;
             if (player->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, itemId, 1) != EQUIP_ERR_OK)
@@ -2326,13 +2347,7 @@ class player_kezan_party_ensemble : public PlayerScript
                 return;
 
             player->SendNewItem(item, 1, false, true);
-
-            uint16 equipDest = NULL_SLOT;
-            if (player->CanEquipItem(NULL_SLOT, equipDest, item, true) == EQUIP_ERR_OK)
-            {
-                player->SwapItem(item->GetPos(), equipDest);
-                player->AutoUnequipOffhandIfNeed();
-            }
+            EquipItem(player, item);
         }
 
         void RestoreGear(Player* player)
@@ -2344,6 +2359,17 @@ class player_kezan_party_ensemble : public PlayerScript
             for (uint32 entry : costumeItems)
                 player->DestroyItemCount(entry, 1, true, true);
 
+            // Unequip Shiny Bling without destroying it (it belongs to quest 14109/14110).
+            if (Item* neck = player->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_NECK))
+            {
+                if (neck->GetEntry() == ITEM_LOTP_NECK)
+                {
+                    ItemPosCountVec dest;
+                    if (player->CanStoreItem(NULL_BAG, NULL_SLOT, dest, neck, true) == EQUIP_ERR_OK && !dest.empty())
+                        player->SwapItem(neck->GetPos(), dest[0].pos);
+                }
+            }
+
             player->RemoveAurasDueToSpell(SPELL_LOTP_OUTFIT_FEMALE);
             player->RemoveAurasDueToSpell(SPELL_LOTP_OUTFIT_MALE);
 
@@ -2351,27 +2377,18 @@ class player_kezan_party_ensemble : public PlayerScript
             if (it == _originalGear.end())
                 return;
 
-            uint32 const saved[] = { it->second[0], it->second[1] };
-            for (uint32 entry : saved)
+            for (uint32 entry : it->second)
             {
                 if (!entry)
                     continue;
 
-                Item* item = player->GetItemByEntry(entry);
-                if (!item || item->IsEquipped())
-                    continue;
-
-                uint16 equipDest = NULL_SLOT;
-                if (player->CanEquipItem(NULL_SLOT, equipDest, item, true) == EQUIP_ERR_OK)
-                {
-                    player->SwapItem(item->GetPos(), equipDest);
-                    player->AutoUnequipOffhandIfNeed();
-                }
+                if (Item* item = player->GetItemByEntry(entry))
+                    EquipItem(player, item);
             }
             _originalGear.erase(it);
         }
 
-        std::unordered_map<ObjectGuid, std::array<uint32, 2>> _originalGear;
+        std::unordered_map<ObjectGuid, std::array<uint32, 3>> _originalGear;
 };
 
 void AddSC_kezan()
