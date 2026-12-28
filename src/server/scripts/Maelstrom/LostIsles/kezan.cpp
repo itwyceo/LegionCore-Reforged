@@ -26,6 +26,8 @@ start q14116 spell - 59087 phase 8
 #include "Vehicle.h"
 #include "QuestData.h"
 #include <unordered_set>
+#include <unordered_map>
+#include <array>
 
 enum Kezan_quests
 {
@@ -2239,8 +2241,142 @@ class player_rolling_with_my_homies : public PlayerScript
         }
 };
 
+// 14113 / 14153 - Life of the Party: the Awesome Party Ensemble visual.
+// 66908 (Awesome Party Ensemble) is only the set-bonus / OverrideSpells aura
+// that grants the party abilities; it carries no model itself. The actual
+// dressed-up look comes from the gender-specific 66927/66928 "Life of the
+// Party: Outfit" spells (which also holster weapons) plus the quest outfit
+// items from ItemSet 842 (with real ItemDisplayInfo models in 7.3.5 client DB2).
+enum KezanPartyEnsemble
+{
+    QUEST_LIFE_OF_THE_PARTY_MALE      = 14113,
+    QUEST_LIFE_OF_THE_PARTY_FEMALE    = 14153,
+
+    SPELL_LOTP_OUTFIT_FEMALE          = 66927,
+    SPELL_LOTP_OUTFIT_MALE            = 66928,
+
+    ITEM_LOTP_HEAD_FEMALE             = 47163, // [UNUSED]Cool Shades
+    ITEM_LOTP_DRESS_FEMALE            = 47166, // [UNUSED]Dress
+    ITEM_LOTP_HEAD_MALE               = 47164, // [UNUSED]Cool Shades
+    ITEM_LOTP_JACKET_MALE             = 47165, // [UNUSED]Jacket and Pants
+};
+
+class player_kezan_party_ensemble : public PlayerScript
+{
+    public:
+        player_kezan_party_ensemble() : PlayerScript("player_kezan_party_ensemble") { }
+
+        void OnQuestAccept(Player* player, Quest const* quest) override
+        {
+            if (!player || !quest || !IsPartyQuest(quest->GetQuestId()))
+                return;
+
+            // Keep the gear worn before the party so it can be restored on turn-in / abandon.
+            _originalGear[player->GetGUID()] = {
+                GetEquipmentEntry(player, EQUIPMENT_SLOT_HEAD),
+                GetEquipmentEntry(player, EQUIPMENT_SLOT_CHEST)
+            };
+
+            bool female = player->getGender() == GENDER_FEMALE;
+            player->CastSpell(player, female ? SPELL_LOTP_OUTFIT_FEMALE : SPELL_LOTP_OUTFIT_MALE, true);
+            EquipCostumeItem(player, female ? ITEM_LOTP_HEAD_FEMALE : ITEM_LOTP_HEAD_MALE);
+            EquipCostumeItem(player, female ? ITEM_LOTP_DRESS_FEMALE : ITEM_LOTP_JACKET_MALE);
+        }
+
+        void OnQuestReward(Player* player, Quest const* quest) override
+        {
+            if (!player || !quest || !IsPartyQuest(quest->GetQuestId()))
+                return;
+
+            RestoreGear(player);
+        }
+
+        void OnQuestAbandon(Player* player, Quest const* quest) override
+        {
+            if (!player || !quest || !IsPartyQuest(quest->GetQuestId()))
+                return;
+
+            RestoreGear(player);
+        }
+
+    private:
+        static bool IsPartyQuest(uint32 questId)
+        {
+            return questId == QUEST_LIFE_OF_THE_PARTY_MALE || questId == QUEST_LIFE_OF_THE_PARTY_FEMALE;
+        }
+
+        static uint32 GetEquipmentEntry(Player* player, uint8 slot)
+        {
+            if (Item* item = player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+                return item->GetEntry();
+            return 0;
+        }
+
+        static void EquipCostumeItem(Player* player, uint32 itemId)
+        {
+            if (player->GetItemByEntry(itemId))
+                return;
+
+            ItemPosCountVec dest;
+            if (player->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, itemId, 1) != EQUIP_ERR_OK)
+                return;
+
+            Item* item = player->StoreNewItem(dest, itemId, true);
+            if (!item)
+                return;
+
+            player->SendNewItem(item, 1, false, true);
+
+            uint16 equipDest = NULL_SLOT;
+            if (player->CanEquipItem(NULL_SLOT, equipDest, item, true) == EQUIP_ERR_OK)
+            {
+                player->SwapItem(item->GetPos(), equipDest);
+                player->AutoUnequipOffhandIfNeed();
+            }
+        }
+
+        void RestoreGear(Player* player)
+        {
+            uint32 const costumeItems[] = {
+                ITEM_LOTP_HEAD_FEMALE, ITEM_LOTP_HEAD_MALE,
+                ITEM_LOTP_DRESS_FEMALE, ITEM_LOTP_JACKET_MALE
+            };
+            for (uint32 entry : costumeItems)
+                player->DestroyItemCount(entry, 1, true, true);
+
+            player->RemoveAurasDueToSpell(SPELL_LOTP_OUTFIT_FEMALE);
+            player->RemoveAurasDueToSpell(SPELL_LOTP_OUTFIT_MALE);
+
+            auto it = _originalGear.find(player->GetGUID());
+            if (it == _originalGear.end())
+                return;
+
+            uint32 const saved[] = { it->second[0], it->second[1] };
+            for (uint32 entry : saved)
+            {
+                if (!entry)
+                    continue;
+
+                Item* item = player->GetItemByEntry(entry);
+                if (!item || item->IsEquipped())
+                    continue;
+
+                uint16 equipDest = NULL_SLOT;
+                if (player->CanEquipItem(NULL_SLOT, equipDest, item, true) == EQUIP_ERR_OK)
+                {
+                    player->SwapItem(item->GetPos(), equipDest);
+                    player->AutoUnequipOffhandIfNeed();
+                }
+            }
+            _originalGear.erase(it);
+        }
+
+        std::unordered_map<ObjectGuid, std::array<uint32, 2>> _originalGear;
+};
+
 void AddSC_kezan()
 {
+    new player_kezan_party_ensemble();
     new npc_defiant_troll;
     new npc_hot_rod();
     new npc_roling_friends();
