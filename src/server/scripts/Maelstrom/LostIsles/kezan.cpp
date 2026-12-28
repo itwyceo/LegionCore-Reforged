@@ -2391,9 +2391,179 @@ class player_kezan_party_ensemble : public PlayerScript
         std::unordered_map<ObjectGuid, std::array<uint32, 3>> _originalGear;
 };
 
+// 14113 / 14153 - Kezan Partygoer (35175 / 35186).
+// Each partygoer randomly wants one of five party favors, shown as an aura above
+// the NPC (75042 Bubbly, 75044 Bucket, 75046 Dance, 75048 Fireworks, 75050
+// Hors D'oeuvres) plus the matching request yell. Only the matching favor spell
+// (66909..66913) satisfies the guest: Happy Partygoer (66916) is applied and
+// KilledMonsterCredit(35175) advances the "Partygoer entertained" objective (10).
+enum KezanPartygoer
+{
+    NPC_PARTYGOER_KILLCREDIT        = 35175,
+
+    SPELL_HAPPY_PARTYGOER           = 66916,
+    SPELL_COSMETIC_STUN             = 46957,
+    SPELL_COSMETIC_DRUNKEN          = 55664,
+    SPELL_FIREWORKS_BLUE            = 66917,
+    SPELL_FIREWORKS_GREEN           = 66918,
+    SPELL_FIREWORKS_RED             = 66919,
+    SPELL_SUMMON_DISCO_BALL         = 66930,
+    SPELL_SUMMON_BUCKET             = 66931,
+
+    SPELL_DRINK                     = 66909,
+    SPELL_BUCKET                    = 66910,
+    SPELL_DANCE                     = 66911,
+    SPELL_FIREWORKS                 = 66912,
+    SPELL_FOOD                      = 66913,
+
+    SPELL_NEED_DRINK                = 75042,
+    SPELL_NEED_BUCKET               = 75044,
+    SPELL_NEED_DANCE                = 75046,
+    SPELL_NEED_FIREWORKS            = 75048,
+    SPELL_NEED_FOOD                 = 75050,
+
+    TALK_NEED_DANCE                 = 0,
+    TALK_NEED_BUCKET                = 1,
+    TALK_NEED_DRINK                 = 2,
+    TALK_NEED_FIREWORKS             = 3,
+    TALK_NEED_FOOD                  = 4,
+
+    TALK_DRINK                      = 5,
+    TALK_BUCKET                     = 6,
+    TALK_DANCE                      = 7,
+    TALK_FIREWORKS                  = 8,
+    TALK_FOOD                       = 9,
+};
+
+// 35175 / 35186
+struct npc_kezan_partygoer : public ScriptedAI
+{
+    npc_kezan_partygoer(Creature* creature) : ScriptedAI(creature) { }
+
+    struct NeedEntry
+    {
+        uint32 favorSpell;
+        uint32 needAura;
+        uint8 needTalk;
+        uint8 thanksTalk;
+    };
+
+    static NeedEntry const* GetNeed(uint8 index)
+    {
+        static NeedEntry const needs[5] =
+        {
+            { SPELL_DRINK,     SPELL_NEED_DRINK,     TALK_NEED_DRINK,     TALK_DRINK     },
+            { SPELL_BUCKET,    SPELL_NEED_BUCKET,    TALK_NEED_BUCKET,    TALK_BUCKET    },
+            { SPELL_DANCE,     SPELL_NEED_DANCE,     TALK_NEED_DANCE,     TALK_DANCE     },
+            { SPELL_FIREWORKS, SPELL_NEED_FIREWORKS, TALK_NEED_FIREWORKS, TALK_FIREWORKS },
+            { SPELL_FOOD,      SPELL_NEED_FOOD,      TALK_NEED_FOOD,      TALK_FOOD      }
+        };
+        return &needs[index];
+    }
+
+    void Reset() override
+    {
+        ApplyNeedAura();
+    }
+
+    void ApplyNeedAura()
+    {
+        _selectedNeed = urand(0, 4);
+        NeedEntry const* need = GetNeed(_selectedNeed);
+
+        me->RemoveAllAuras();
+        me->AddAura(need->needAura, me);
+        if (need->needAura == SPELL_NEED_BUCKET)
+        {
+            me->AddAura(SPELL_COSMETIC_STUN, me);
+            me->AddAura(SPELL_COSMETIC_DRUNKEN, me);
+        }
+
+        _needTalkTimer = urand(10000, 120000);
+        _happyTimer = 0;
+    }
+
+    void SpellHit(Unit* caster, SpellInfo const* spell) override
+    {
+        if (!caster || !spell || me->HasAura(SPELL_HAPPY_PARTYGOER))
+            return;
+
+        NeedEntry const* need = GetNeed(_selectedNeed);
+        if (spell->Id != need->favorSpell)
+            return;
+
+        Player* player = caster->ToPlayer();
+        if (!player)
+            return;
+
+        if (player->GetQuestStatus(QUEST_LIFE_OF_THE_PARTY_MALE)   != QUEST_STATUS_INCOMPLETE &&
+            player->GetQuestStatus(QUEST_LIFE_OF_THE_PARTY_FEMALE) != QUEST_STATUS_INCOMPLETE)
+            return;
+
+        me->RemoveAllAuras();
+        Talk(need->thanksTalk, player->GetGUID());
+        me->AddAura(SPELL_HAPPY_PARTYGOER, me);
+        player->KilledMonsterCredit(NPC_PARTYGOER_KILLCREDIT);
+
+        if (spell->Id == SPELL_BUCKET)
+            me->CastSpell(static_cast<Unit*>(nullptr), SPELL_SUMMON_BUCKET, true);
+        else if (spell->Id == SPELL_DANCE)
+            me->CastSpell(static_cast<Unit*>(nullptr), SPELL_SUMMON_DISCO_BALL, true);
+
+        _needTalkTimer = 0;
+        _happyTimer = 30000;
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        if (_happyTimer)
+        {
+            if (_happyTimer <= diff)
+                ApplyNeedAura();
+            else
+                _happyTimer -= diff;
+            return;
+        }
+
+        if (_needTalkTimer)
+        {
+            if (_needTalkTimer <= diff)
+            {
+                Talk(GetNeed(_selectedNeed)->needTalk);
+                _needTalkTimer = urand(10000, 120000);
+            }
+            else
+                _needTalkTimer -= diff;
+        }
+    }
+
+private:
+    uint8 _selectedNeed = 0;
+    uint32 _needTalkTimer = 0;
+    uint32 _happyTimer = 0;
+};
+
+// 66912
+class spell_kezan_fireworks : public SpellScript
+{
+    PrepareSpellScript(spell_kezan_fireworks);
+
+    void HandleFireworks(SpellEffIndex /*effIndex*/)
+    {
+        GetCaster()->CastSpell(static_cast<Unit*>(nullptr), urand(SPELL_FIREWORKS_BLUE, SPELL_FIREWORKS_RED), true);
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(spell_kezan_fireworks::HandleFireworks, EFFECT_1, SPELL_EFFECT_SCRIPT_EFFECT);
+    }
+};
+
 void AddSC_kezan()
 {
     new player_kezan_party_ensemble();
+    RegisterCreatureAI(npc_kezan_partygoer);
+    new spell_kezan_fireworks();
     new npc_defiant_troll;
     new npc_hot_rod();
     new npc_roling_friends();
