@@ -793,58 +793,128 @@ class npc_roling_friends_guard : public CreatureScript
 
 enum NecessaryRoughness
 {
-    NPC_VEH_PHASE_1                 = 37179,    //q24502
-    NPC_VEH_PHASE_2                 = 37213,    //q37203
     NPC_PHASE_2_TARGET              = 37203,    //q37203
 
     TEXT_VEH_ANNOUNCE               = 0,
 
     EVENT_START_SHARK               = 1,
-    EVENT_PLAY_SOUND                = 2,
-    EVENT_FAIL                      = 3,
-    EVENT_COMPLETE                  = 4,
 
-    SOUND_START                     = 17466,
-    SOUND_START_2                   = 17467,
-
-    SPELL_SUMMON_VEH_PHASE_2        = 70075,
     SPELL_REVEHICLE                 = 70065,    // 70075+70065 
+    SPELL_CONTROL_VEHICLE           = 63151,    // npc_spellclick_spells 48526 -> 63151
 
-    SPELL_SUMMON                    = 69971,    //summon sharks 1. -8288.62 Y: 1479.97 Z: 43.8908
-    SPELL_SUMMON_2                  = 69976,    //summon sharks 2. -8273.75 Y: 1484.46 Z: 42.9395
-    SPELL_SUMMON_3                  = 69977,    //summon sharks 3. -8288.08 Y: 1487.72 Z: 43.8463
-    SPELL_SUMMON_4                  = 69978,    //summon sharks 4. -8281.04 Y: 1477.49 Z: 43.3046
-    SPELL_SUMMON_5                  = 69979,    //summon sharks 5. -8281.33 Y: 1490.41 Z: 43.4756
-    SPELL_SUMMON_6                  = 69980,    //summon sharks 6. -8295.1 Y: 1484.91 Z: 44.3231
-    SPELL_SUMMON_7                  = 69981,    //-8294.66 Y: 1474.68 Z: 44.2946
-    SPELL_SUMMON_8                  = 69982,    //-8294.61 Y: 1493.67 Z: 44.6239
-    SPELL_DESPAWN_SHARKS            = 69987,
-
-    WAIPOINTS_SUMMON_1              = 371140,
-    WAIPOINTS_SUMMON_2              = 371141,
-    WAIPOINTS_SUMMON_3              = 371142,
-    WAIPOINTS_SUMMON_4              = 371143,
-    WAIPOINTS_SUMMON_5              = 371144,
-    WAIPOINTS_SUMMON_6              = 371145,
-    WAIPOINTS_SUMMON_7              = 371146,
-    WAIPOINTS_SUMMON_8              = 371147,
-
-    MAX_SPELL_ENUM                  = 8,
+    // HavenCore 8.3.7 quest 24502 port (replaces the spell_summon / waypoint path)
+    NPC_STEAMWHEEDLE_SHARK          = 37114,
+    ACTION_SHARK_GONE               = 7,
+    EVENT_NEXT_WAVE                 = 10,
+    EVENT_RETIRE_WAVE               = 11,
+    SPELL_THROW_FOOTBOMB            = 69993,
+    SPELL_INVIS_DETECT_4            = 65050,
+    SPELL_BOARD_BUCCANEER           = 70016,
+    BOARDING_KILL_CREDIT            = 48271,
+    SHARKS_TO_SUMMON                = 7,
+    SHARK_DESPAWN_TIME              = 180 * IN_MILLISECONDS,
+    WAVE_REST_TIME                  = 5000,
+    // 到线后先原地停住 0.4 秒再从客户端消失，让"停下 -> 消失"看得见
+    SHARK_RETIRE_DELAY              = 400,
 };
 
-int citizen_emotes[6] = {1, 274, 92, 15, 94, 25};
-int spell_summon[8] = {SPELL_SUMMON, SPELL_SUMMON_2, SPELL_SUMMON_3, SPELL_SUMMON_4, SPELL_SUMMON_5, SPELL_SUMMON_6, SPELL_SUMMON_7, SPELL_SUMMON_8};
-float spawn_coods[8][3] =
+// Quest 24502 spawn origin for every wave of Steamwheedle Sharks (37114),
+// supplied by the user; the V formation is summoned around this point.
+Position const QUEST_SHARK_ANCHOR = { -8284.548828f, 1484.707520f, 43.648598f, 6.280654f };
+
+// Stop line: 8 yards in front of the vehicle (48526 at -8250.910/1484.290,
+// facing 3.124140 = -X, i.e. toward the incoming sharks), so the whole row
+// halts in front of the player instead of running into the vehicle.
+Position const QUEST_SHARK_STOP_ANCHOR = { -8258.910156f, 1484.429688f, 41.499901f, 3.124140f };
+
+// Static DB copies of 37114 live in a separate phase so quest-accept SAI aura
+// removal (37106 removes 65050) can never flash them into the player's view.
+uint32 const STATIC_SHARK_HIDDEN_PHASE = 2;
+
+// Build the 7-shark V formation around QUEST_SHARK_ANCHOR: one tip at the
+// anchor, three on the left wing and three on the right wing sweeping back,
+// with generous spacing, all facing QUEST_SHARK_STOP_ANCHOR.
+static void BuildSharkWavePositions(Unit* vehicle, Position (&positions)[SHARKS_TO_SUMMON])
 {
-    {-8288.62f, 1479.97f, 43.8908f},
-    {-8273.75f, 1484.46f, 42.9395f},
-    {-8288.08f, 1487.72f, 43.8463f},
-    {-8281.04f, 1477.49f, 43.3046f},
-    {-8281.33f, 1490.41f, 43.4756f},
-    {-8295.1f,  1484.91f, 44.3231f},
-    {-8294.66f, 1474.68f, 44.2946f},
-    {-8294.61f, 1493.67f, 44.6239f},
-};
+    float dirX = QUEST_SHARK_STOP_ANCHOR.GetPositionX() - QUEST_SHARK_ANCHOR.GetPositionX();
+    float dirY = QUEST_SHARK_STOP_ANCHOR.GetPositionY() - QUEST_SHARK_ANCHOR.GetPositionY();
+    float len = std::sqrt(dirX * dirX + dirY * dirY);
+    if (len < 0.001f)
+    {
+        dirX = std::cos(QUEST_SHARK_ANCHOR.GetOrientation());
+        dirY = std::sin(QUEST_SHARK_ANCHOR.GetOrientation());
+        len = 1.0f;
+    }
+    dirX /= len;
+    dirY /= len;
+    float const sideX = -dirY;
+    float const sideY = dirX;
+    // WoW orientation is atan2(dY, dX); face every shark toward the vehicle.
+    float const facing = std::atan2(dirY, dirX);
+    float const stepForward = 1.5f;
+    // Wide lateral spacing so the wings spread out to both sides instead of
+    // bunching together at the stop line.
+    float const stepLateral = 3.0f;
+    uint8 const perWing = (SHARKS_TO_SUMMON - 1) / 2;
+
+    for (uint8 count = 0; count < SHARKS_TO_SUMMON; ++count)
+    {
+        // count 0 = V tip at the anchor; remaining sharks split evenly left/right.
+        int8 const wing = (count == 0) ? 0 : (count <= perWing ? 1 : -1);
+        uint8 const rank = (count == 0) ? 0 : uint8((count - 1) % perWing + 1);
+        float const forward = -rank * stepForward;
+        float const lateral = wing * rank * stepLateral;
+
+        float x = QUEST_SHARK_ANCHOR.GetPositionX() + dirX * forward + sideX * lateral;
+        float y = QUEST_SHARK_ANCHOR.GetPositionY() + dirY * forward + sideY * lateral;
+        float z = QUEST_SHARK_ANCHOR.GetPositionZ();
+        vehicle->UpdateAllowedPositionZ(x, y, z);
+        positions[count] = Position(x, y, z, facing);
+    }
+}
+
+// Only a player who still has unfinished objectives may ride 48526. Both
+// QUEST_STATUS_COMPLETE (all objectives fulfilled, waiting to turn in) and
+// QUEST_STATUS_INCOMPLETE with CanCompleteQuest() true mean the work is done:
+// stop spawning sharks, dismiss the shredder and refuse further boarding.
+// This keeps working across relog / server restart, when 7.3.5 can restore
+// the quest with status INCOMPLETE but all objectives already recorded.
+static bool IsVehicleQuestActive(Player* player, uint32 questId)
+{
+    if (!player)
+        return false;
+
+    QuestStatus status = player->GetQuestStatus(questId);
+    if (status == QUEST_STATUS_INCOMPLETE)
+        return !player->CanCompleteQuest(questId);
+    return false;
+}
+
+// Quest 24502's vehicle summon chain can leave the player with a stale runtime
+// phase that hides default-phase NPCs/sharks while the server still simulates
+// them. Reset through PhaseMgr so the client also receives a PhaseShiftData
+// update back to the default phase.
+static bool HasAbnormalPhase(Player* player)
+{
+    return player && (player->GetPhaseMask() != uint32(PHASEMASK_NORMAL) || !player->GetPhases().empty());
+}
+
+static void RestorePlayerDefaultPhase(Player* player)
+{
+    if (!player)
+        return;
+
+    player->GetPhaseMgr().SetCustomPhase(0);
+    if (player->GetPhaseMask() != uint32(PHASEMASK_NORMAL))
+        player->SetPhaseMask(uint32(PHASEMASK_NORMAL), true);
+
+    std::set<uint32> emptyPhases;
+    player->SetPhaseId(emptyPhases, true);
+
+    player->GetPhaseMgr().AddUpdateFlag(PHASE_UPDATE_FLAG_CLIENTSIDE_CHANGED);
+    player->GetPhaseMgr().AddUpdateFlag(PHASE_UPDATE_FLAG_SERVERSIDE_CHANGED);
+    player->NeedPhaseUpdate = true;
+}
 
 class VehicleTriger : public BasicEvent
 {
@@ -862,7 +932,8 @@ class VehicleTriger : public BasicEvent
         uint32 _spell;
 };
 
-//48526
+//48526 - Bilgewater Buccaneer shredder: board it for quest 24502 and run the
+//        V-formation shark wave loop from the user-supplied anchor position.
 class npc_bilgewater_buccaneer_click : public CreatureScript
 {
     public:
@@ -870,38 +941,472 @@ class npc_bilgewater_buccaneer_click : public CreatureScript
 
         struct npc_bilgewater_buccaneer_clickAI : public CreatureAI
         {
-            npc_bilgewater_buccaneer_clickAI(Creature* creature) : CreatureAI(creature)
+            npc_bilgewater_buccaneer_clickAI(Creature* creature) : CreatureAI(creature), _summons(creature) { }
+
+            EventMap _events;
+            SummonList _summons;
+            bool _boarding = false;
+            bool _goalActive = false;
+            bool _waveRetiring = false;
+            bool _dismissing = false;
+            uint8 _waveAlive = 0;
+            uint8 _arrivedSharks = 0;
+            uint32 _spellClickTimer = 0;
+
+            void Reset() override
             {
+                _events.Reset();
+                _summons.DespawnAll();
+                _boarding = false;
+                _goalActive = false;
+                _waveRetiring = false;
+                _dismissing = false;
+                _waveAlive = 0;
+                _arrivedSharks = 0;
+                _spellClickTimer = 0;
                 me->SetReactState(REACT_PASSIVE);
+                UpdateSpellClickFlag();
             }
 
-            void Reset() override {}
-            
-            void OnSpellClick(Unit* clicker) override
+            // The green curved arrow on 48526 is driven by the client seeing
+            // UNIT_NPC_FLAG_SPELLCLICK. Expose it while a nearby player is on
+            // 24502 (Necessary Roughness) or 24503/28414 (Fourth and Goal), so
+            // abandoning the quest hides the arrow.
+            void UpdateSpellClickFlag()
             {
-                if (clicker->ToPlayer()) //HACK!!!!!!!!
+                bool hasQuestPlayer = false;
+                Map::PlayerList const& players = me->GetMap()->GetPlayers();
+                for (Map::PlayerList::const_iterator itr = players.begin(); itr != players.end(); ++itr)
                 {
-                    if (clicker->ToPlayer()->GetQuestStatus(QUEST_NECESSARY_ROUGHNESS) == QUEST_STATUS_INCOMPLETE)
+                    Player* player = itr->getSource();
+                    if (player && player->GetDistance(me) < 100.0f &&
+                        (IsVehicleQuestActive(player, QUEST_NECESSARY_ROUGHNESS) ||
+                         IsVehicleQuestActive(player, QUEST_GOAL) ||
+                         IsVehicleQuestActive(player, QUEST_GOAL_2)))
                     {
-                        clicker->ToPlayer()->CompleteQuest(QUEST_NECESSARY_ROUGHNESS);
-                        //clicker->CastSpell(clicker, 70015, true); // VEH_PHASE_1
+                        // A relog / server restart can leave a task player in a
+                        // stale runtime phase that hides the default-phase
+                        // launcher, so restore the default phase before relying
+                        // on the spellclick flag to show the green arrow.
+                        if (HasAbnormalPhase(player))
+                            RestorePlayerDefaultPhase(player);
+                        hasQuestPlayer = true;
+                        break;
                     }
-                    else if (clicker->ToPlayer()->GetQuestStatus(QUEST_GOAL) == QUEST_STATUS_INCOMPLETE)
+                }
+
+                // Do not force the click flag back on while someone is already
+                // driving: Vehicle::AddPassenger clears it when the last usable
+                // seat is taken, and re-adding it confuses the client cursor.
+                if (hasQuestPlayer && !GetPassenger())
+                {
+                    if (!me->HasFlag(UNIT_FIELD_NPC_FLAGS, UNIT_NPC_FLAG_SPELLCLICK))
+                        me->SetFlag(UNIT_FIELD_NPC_FLAGS, UNIT_NPC_FLAG_SPELLCLICK);
+                }
+                else if (me->HasFlag(UNIT_FIELD_NPC_FLAGS, UNIT_NPC_FLAG_SPELLCLICK))
+                    me->RemoveFlag(UNIT_FIELD_NPC_FLAGS, UNIT_NPC_FLAG_SPELLCLICK);
+            }
+
+            Player* GetPassenger() const
+            {
+                if (me->GetVehicleKit())
+                    if (Unit* passenger = me->GetVehicleKit()->GetPassenger(0))
+                        return passenger->ToPlayer();
+
+                // 座位索引不一定总是 0（换座位或重登后可能变了），用载具
+                // 控制者兜底，避免轮询看不到驾驶员而一直刷怪、无法强制下车。
+                if (Unit* charmer = me->GetCharmer())
+                    return charmer->ToPlayer();
+
+                return nullptr;
+            }
+
+            void JustSummoned(Creature* summon) override
+            {
+                _summons.Summon(summon);
+                if (summon->GetEntry() == NPC_STEAMWHEEDLE_SHARK)
+                {
+                    ++_waveAlive;
+                    _events.CancelEvent(EVENT_NEXT_WAVE);
+                }
+            }
+
+            void SummonedCreatureDespawn(Creature* summon) override
+            {
+                _summons.Despawn(summon);
+                if (summon->GetEntry() == NPC_STEAMWHEEDLE_SHARK && _waveAlive)
+                {
+                    --_waveAlive;
+                    // Only respawn once every shark of the wave has truly despawned.
+                    if (_boarding && !_waveAlive)
+                        _events.ScheduleEvent(EVENT_NEXT_WAVE, WAVE_REST_TIME);
+                    else if (_boarding && !_waveRetiring && _arrivedSharks >= _waveAlive)
                     {
-                        clicker->ToPlayer()->KilledMonsterCredit(NPC_PHASE_2_TARGET);
-                        //clicker->CastSpell(clicker, SPELL_SUMMON_VEH_PHASE_2, true);
+                        _waveRetiring = true;
+                        _events.ScheduleEvent(EVENT_RETIRE_WAVE, SHARK_RETIRE_DELAY);
                     }
-                    else if (clicker->ToPlayer()->GetQuestStatus(QUEST_GOAL_2) == QUEST_STATUS_INCOMPLETE)
+                }
+
+                // A shark death can be the objective that finishes the quest.
+                // Dismiss immediately instead of waiting for the next UpdateAI
+                // tick, so no further wave can be spawned after the 8th kill.
+                if (!_dismissing)
+                {
+                    if (Player* passenger = GetPassenger())
                     {
-                        clicker->ToPlayer()->KilledMonsterCredit(NPC_PHASE_2_TARGET);
-                        //clicker->CastSpell(clicker, SPELL_SUMMON_VEH_PHASE_2, true);
+                        if (!IsVehicleQuestActive(passenger, QUEST_NECESSARY_ROUGHNESS) &&
+                            !IsVehicleQuestActive(passenger, QUEST_GOAL) &&
+                            !IsVehicleQuestActive(passenger, QUEST_GOAL_2))
+                            DismissCompletedQuestVehicle(passenger);
                     }
                 }
             }
-            
-            void EnterCombat(Unit* who) override {}
 
-            void UpdateAI(uint32 diff) override {}
+            // 37114 reports once when it reaches the horizontal stop line;
+            // bombed sharks despawn on their own and reduce _waveAlive instead.
+            // Retire the wave only when every surviving shark has arrived.
+            void DoAction(int32 const action) override
+            {
+                if (action != ACTION_SHARK_GONE || !_boarding || !_waveAlive || _waveRetiring)
+                    return;
+
+                if (++_arrivedSharks >= _waveAlive)
+                {
+                    _waveRetiring = true;
+                    _events.ScheduleEvent(EVENT_RETIRE_WAVE, SHARK_RETIRE_DELAY);
+                }
+            }
+
+            void SpawnWave()
+            {
+                // Never allow overlapping waves: despawn any lingering summon
+                // before creating exactly SHARKS_TO_SUMMON sharks.
+                _events.CancelEvent(EVENT_NEXT_WAVE);
+                _events.CancelEvent(EVENT_RETIRE_WAVE);
+                _summons.DespawnAll();
+                _waveAlive = 0;
+                _arrivedSharks = 0;
+                _waveRetiring = false;
+
+                Position wavePos[SHARKS_TO_SUMMON];
+                BuildSharkWavePositions(me, wavePos);
+
+                for (uint8 count = 0; count < SHARKS_TO_SUMMON; ++count)
+                {
+                    if (Creature* shark = me->SummonCreature(NPC_STEAMWHEEDLE_SHARK, wavePos[count], TEMPSUMMON_MANUAL_DESPAWN))
+                    {
+                        // Keep the scripted wave in the player's normal phase,
+                        // visible, selectable and with normal health bars / mouseover
+                        // state; the static DB spawns are isolated in phase 2.
+                        shark->SetPhaseMask(PHASEMASK_NORMAL, true);
+                        shark->SetVisible(true);
+                        shark->RemoveAurasDueToSpell(SPELL_INVIS_DETECT_4);
+                        shark->RemoveFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_NOT_SELECTABLE);
+                    }
+                }
+
+            }
+
+            // 48526 is the single static launcher for both quest 24502 and
+            // 24503/28414, but VehicleId 582 builds the action bar from this
+            // creature's m_templateSpells. Give each boarding player the bar for
+            // their own quest: 69992 (RangeIndex 6, mouse-aimable ground reticle)
+            // + 83721 (4s cooldown timer) for 24502, and 70051 (RangeIndex 13,
+            // long-range Kick Footbomb) for 24503/28414.
+            void UpdateVehicleActionBar(Player* player)
+            {
+                if (!player)
+                    return;
+
+                for (uint8 i = 0; i < CREATURE_MAX_SPELLS; ++i)
+                    me->m_templateSpells[i] = 0;
+
+                if (IsVehicleQuestActive(player, QUEST_NECESSARY_ROUGHNESS))
+                {
+                    me->m_templateSpells[0] = 69992;
+                    me->m_templateSpells[1] = 83721;
+                }
+                else if (IsVehicleQuestActive(player, QUEST_GOAL) ||
+                         IsVehicleQuestActive(player, QUEST_GOAL_2))
+                {
+                    me->m_templateSpells[0] = 70051;
+                }
+            }
+
+            // Idempotent start of the wave loop. PassengerBoarded normally calls
+            // it, but if the seat hook was skipped (e.g. control aura race) the
+            // passenger check in UpdateAI will still start the wave.
+            void StartWave()
+            {
+                if (_boarding)
+                    return;
+
+                Player* player = GetPassenger();
+                if (!IsVehicleQuestActive(player, QUEST_NECESSARY_ROUGHNESS))
+                    return;
+
+                if (HasAbnormalPhase(player))
+                    RestorePlayerDefaultPhase(player);
+
+                _boarding = true;
+                // Match the proven 37179 (npc_bilgewater_buccaneer) pin: keep
+                // the client in vehicle control mode (SetClientControl(false)
+                // locked 70051's reticle and left the vehicle draggable) and
+                // instead clamp the movement speed to near zero. 48526 has
+                // UNIT_FLAG2_DISABLE_TURN in its template, so drop it while
+                // the player is aboard; otherwise the mouse cannot swing the
+                // aiming reticle either.
+                me->SetSpeed(MOVE_RUN, 0.001f);
+                me->SetSpeed(MOVE_WALK, 0.001f);
+                me->RemoveFlag(UNIT_FIELD_FLAGS_2, UNIT_FLAG2_DISABLE_TURN);
+                // Quest 24502 objective 48271 ("Bilgewater Buccaneer"). Pass no
+                // GUID: KilledMonsterCredit would otherwise replace 48271 with
+                // the vehicle's own entry (48526) and never count the objective.
+                player->KilledMonsterCredit(BOARDING_KILL_CREDIT);
+                me->AddAura(SPELL_BOARD_BUCCANEER, me);
+                // Boarding credit itself can complete the quest when the shark
+                // objective is already satisfied; never spawn a wave in that case.
+                if (!IsVehicleQuestActive(player, QUEST_NECESSARY_ROUGHNESS))
+                    return;
+                SpawnWave();
+            }
+
+            void StopRun()
+            {
+                _boarding = false;
+                _waveRetiring = false;
+                _waveAlive = 0;
+                _arrivedSharks = 0;
+                _events.Reset();
+                _summons.DespawnAll();
+                ReleaseLauncher();
+            }
+
+            void ReleaseLauncher()
+            {
+                me->SetSpeed(MOVE_RUN, 1.0f);
+                me->SetSpeed(MOVE_WALK, 1.0f);
+                me->SetFlag(UNIT_FIELD_FLAGS_2, UNIT_FLAG2_DISABLE_TURN);
+            }
+
+            // Quest 24503 / 28414 (Fourth and Goal) on the same 48526 vehicle.
+            // The aiming reticle for 70051 (Kick Footbomb) is mouse-controlled
+            // only when the client is out of vehicle driving mode; turning off
+            // client control keeps the CHARM_TYPE_VEHICLE action bar while the
+            // mouse freely aims the footbomb, exactly like quest 24502.
+            void StartGoal(Player* player)
+            {
+                if (_goalActive || !player)
+                    return;
+
+                _goalActive = true;
+                me->SetSpeed(MOVE_RUN, 0.001f);
+                me->SetSpeed(MOVE_WALK, 0.001f);
+                me->RemoveFlag(UNIT_FIELD_FLAGS_2, UNIT_FLAG2_DISABLE_TURN);
+                me->AddAura(SPELL_REVEHICLE, me);
+                sCreatureTextMgr->SendChat(me, TEXT_VEH_ANNOUNCE, player->GetGUID());
+                player->CastSpell(player, 76651, true);
+                if (Creature* target = me->FindNearestCreature(NPC_PHASE_2_TARGET, 500.0f, true))
+                    me->SetFacingToObject(target);
+            }
+
+            void StopGoal(Player* departing = nullptr)
+            {
+                if (!_goalActive)
+                    return;
+
+                _goalActive = false;
+                me->RemoveAurasDueToSpell(SPELL_REVEHICLE);
+                ReleaseLauncher();
+                Player* player = departing ? departing : GetPassenger();
+                if (player)
+                    player->RemoveAurasDueToSpell(76651);
+            }
+
+            // Once the passenger's 24502 / 24503 / 28414 quest is completed (or
+            // abandoned), force them off the shredder and despawn this launcher.
+            // 48526 has a ScriptName, so its SAI PASSENGER_REMOVED -> FORCE_DESPAWN
+            // never runs; do it here instead. Delay the despawn slightly so the
+            // seat-exit event finishes first. As a static creature it respawns
+            // after spawntimesecs, so the remaining quest chain still works.
+            void DismissCompletedQuestVehicle(Player* player)
+            {
+                // 每次都先把状态收干净再退：以前一旦 _dismissing 置位就永久
+                // 返回，任何一次下车/停刷失败都会导致之后继续刷怪。
+                StopRun();
+                StopGoal(player);
+
+                if (player && player->GetVehicle() && player->GetVehicle()->GetBase() == me)
+                    player->ExitVehicle();
+
+                if (!_dismissing)
+                {
+                    _dismissing = true;
+                    me->DespawnOrUnsummon(500);
+                }
+            }
+
+            void UpdateAI(uint32 diff) override
+            {
+                _spellClickTimer += diff;
+                if (_spellClickTimer >= 500)
+                {
+                    _spellClickTimer = 0;
+                    UpdateSpellClickFlag();
+
+                    // PassengerBoarded can be skipped if the seat control hook
+                    // aborts early; falling back to the actual seat occupant
+                    // guarantees the quest run starts once boarded.
+                    Player* passenger = GetPassenger();
+                    if (passenger)
+                    {
+                        if (IsVehicleQuestActive(passenger, QUEST_NECESSARY_ROUGHNESS))
+                            StartWave();
+                        else if (IsVehicleQuestActive(passenger, QUEST_GOAL) ||
+                                 IsVehicleQuestActive(passenger, QUEST_GOAL_2))
+                            StartGoal(passenger);
+                        else
+                        {
+                            // Quest rewarded (or abandoned) while riding:
+                            // force the passenger off and dismiss the shredder.
+                            DismissCompletedQuestVehicle(passenger);
+                        }
+                    }
+                    else
+                    {
+                        if (_boarding)
+                            StopRun();
+                        if (_goalActive)
+                            StopGoal();
+                    }
+                }
+
+                _events.Update(diff);
+                while (uint32 eventId = _events.ExecuteEvent())
+                {
+                    if (eventId == EVENT_RETIRE_WAVE)
+                    {
+                        // All sharks reached the horizontal line: retire them
+                        // together, then wait for the despawn callback to
+                        // schedule the next wave after WAVE_REST_TIME.
+                        _summons.DespawnAll();
+                        continue;
+                    }
+
+                    if (eventId != EVENT_NEXT_WAVE)
+                        continue;
+
+                    Player* player = GetPassenger();
+                    if (!_boarding || !IsVehicleQuestActive(player, QUEST_NECESSARY_ROUGHNESS))
+                    {
+                        StopRun();
+                        continue;
+                    }
+
+                    SpawnWave();
+                }
+            }
+
+            void OnSpellClick(Unit* clicker) override
+            {
+                Player* player = clicker->ToPlayer();
+                if (!player)
+                    return;
+
+                // 重登/掉线可能残留上一次的载具关系，此时点击会被直接忽略，
+                // 表现为"任务没完成却上不了载具"。先把残留的同类载具解除。
+                if (Vehicle* veh = player->GetVehicle())
+                {
+                    Creature* base = veh->GetBase() ? veh->GetBase()->ToCreature() : nullptr;
+                    if (base && (base->GetEntry() == me->GetEntry() || base->GetEntry() == 37179))
+                        player->ExitVehicle();
+                    else
+                        return;
+                }
+
+                // Official 7.3.5: 48526 itself is the Bilgewater Buccaneer
+                // vehicle (VehicleId 582) and npc_spellclick_spells 63151 carries
+                // SPELL_AURA_CONTROL_VEHICLE, so clicking it boards this exact
+                // NPC directly. Never summon a separate 37179/37213 copy.
+                bool const roughness = IsVehicleQuestActive(player, QUEST_NECESSARY_ROUGHNESS);
+                bool const goal = IsVehicleQuestActive(player, QUEST_GOAL) ||
+                                  IsVehicleQuestActive(player, QUEST_GOAL_2);
+                if (!roughness && !goal)
+                {
+                    // HandleSpellClick casts 63151 before calling OnSpellClick,
+                    // which queues a VehicleJoinEvent. Removing the control aura
+                    // from the launcher aborts that pending join so a player who
+                    // already finished both quests can never board 48526.
+                    me->RemoveAurasDueToSpell(SPELL_CONTROL_VEHICLE);
+                    if (player->GetVehicle() && player->GetVehicle()->GetBase() == me)
+                        player->ExitVehicle();
+                    return;
+                }
+
+                UpdateVehicleActionBar(player);
+
+                // Safety net if the click aura was consumed before the seat join
+                // was scheduled (e.g. a delegated spell click).
+                ObjectGuid playerGuid = player->GetGUID();
+                me->AddDelayedEvent(150, [this, playerGuid]() -> void
+                {
+                    if (!me->IsInWorld())
+                        return;
+                    Player* p = ObjectAccessor::GetPlayer(*me, playerGuid);
+                    if (!p || p->GetVehicle())
+                        return;
+                    if (!IsVehicleQuestActive(p, QUEST_NECESSARY_ROUGHNESS) &&
+                        !IsVehicleQuestActive(p, QUEST_GOAL) &&
+                        !IsVehicleQuestActive(p, QUEST_GOAL_2))
+                        return;
+                    p->EnterVehicle(me, 0);
+                });
+            }
+
+            // VehicleJoinEvent::Execute calls SetCharmedBy() before it calls
+            // PassengerBoarded(). SetCharmedBy() invokes CreatureAI::OnCharmed(),
+            // whose default implementation sets IsAIEnabled=false, so the
+            // PassengerBoarded hook and every subsequent UpdateAI tick are
+            // skipped and the 8-shark wave never spawns. Keep this AI enabled.
+            void OnCharmed(bool /*apply*/) override { }
+
+            void PassengerBoarded(Unit* who, int8 /*seatId*/, bool apply) override
+            {
+                Player* player = who->ToPlayer();
+                if (!player)
+                    return;
+
+                if (!apply)
+                {
+                    StopRun();
+                    StopGoal(player);
+                    return;
+                }
+
+                if (!IsVehicleQuestActive(player, QUEST_NECESSARY_ROUGHNESS) &&
+                    !IsVehicleQuestActive(player, QUEST_GOAL) &&
+                    !IsVehicleQuestActive(player, QUEST_GOAL_2))
+                {
+                    DismissCompletedQuestVehicle(player);
+                    return;
+                }
+
+                // Keep the CHARM_TYPE_VEHICLE relation so the client shows the
+                // vehicle action bar. Re-apply the per-quest spells for this
+                // passenger and refresh the bar in case another player clicked
+                // 48526 with a different quest in the meantime.
+                UpdateVehicleActionBar(player);
+                player->VehicleSpellInitialize();
+
+                if (IsVehicleQuestActive(player, QUEST_NECESSARY_ROUGHNESS))
+                    StartWave();
+                else if (IsVehicleQuestActive(player, QUEST_GOAL) ||
+                         IsVehicleQuestActive(player, QUEST_GOAL_2))
+                    StartGoal(player);
+            }
+
+            void EnterCombat(Unit* /*who*/) override { }
+            void AttackStart(Unit* /*who*/) override { }
         };
 
         CreatureAI* GetAI(Creature* creature) const override
@@ -910,392 +1415,205 @@ class npc_bilgewater_buccaneer_click : public CreatureScript
         }
 };
 
-class npc_bilgewater_buccaneer : public CreatureScript
-{
-    public:
-        npc_bilgewater_buccaneer() : CreatureScript("npc_bilgewater_buccaneer") {}
-
-    struct npc_bilgewater_buccaneerAI : public ScriptedAI
-    {
-        npc_bilgewater_buccaneerAI(Creature* creature) : ScriptedAI(creature), summons(creature)
-        {
-            me->SetControlled(true, UNIT_STATE_ROOT);
-        }
-
-        EventMap events;
-        SummonList summons;
-        uint32 soundID;
-
-        void Reset() override
-        { 
-            events.Reset();
-            soundID = 0;
-        }
-
-        Player * GetPassenger()
-        {
-            if(me->GetVehicleKit())
-                if(Unit* passanger = me->GetVehicleKit()->GetPassenger(0))
-                    return passanger->ToPlayer();
-            return NULL;
-        }
-
-        void JustSummoned(Creature* summon) override
-        {
-            summons.Summon(summon);
-        }
-
-        void SummonedCreatureDespawn(Creature* summon) override
-        {
-            summons.Despawn(summon);
-        }
-
-        void DoAction(int32 const param) override
-        {
-            switch(param)
-            {
-                // at complete just despawn and exit
-                case EVENT_COMPLETE:
-                case EVENT_FAIL:
-                    summons.DespawnAll();
-                    if (me->GetVehicleKit())
-                        me->GetVehicleKit()->RemoveAllPassengers();
-                    break;
-                default:
-                    break;
-            }
-        }
-
-        void UpdateAI(uint32 diff) override
-        {
-            events.Update(diff);
-
-            while (uint32 eventId = events.ExecuteEvent())
-            {
-                switch (eventId)
-                {
-                    case EVENT_PLAY_SOUND:
-                        if (Player* plr = GetPassenger())
-                        {
-                            plr->PlayDirectSound(SOUND_START, plr);
-                            events.ScheduleEvent(EVENT_PLAY_SOUND, 1000);
-                        }
-                        break;
-                    case EVENT_START_SHARK:
-                    {
-                        for(int i = 0; i < MAX_SPELL_ENUM; ++i)
-                            me->CastSpell(spawn_coods[i][0], spawn_coods[i][1], spawn_coods[i][2], spell_summon[i], true);
-                        break;
-                    }
-                    default:
-                        break;
-                }
-            }
-        }
-
-        void OnCharmed(bool apply) override
-        {
-            //AI should work all time. in original mode id't disabled
-        }
-
-        void PassengerBoarded(Unit* who, int8 /*seatId*/, bool apply) override
-        {
-            if (Player* player = who->ToPlayer())
-            {
-                if (apply)
-                {
-                    if (player->GetQuestStatus(QUEST_NECESSARY_ROUGHNESS) == QUEST_STATUS_INCOMPLETE)
-                    {
-                        sCreatureTextMgr->SendChat(me, TEXT_VEH_ANNOUNCE, player->GetGUID());
-                        events.ScheduleEvent(EVENT_START_SHARK, 5000);
-                        events.ScheduleEvent(EVENT_PLAY_SOUND, 1000);
-                    }
-                }else
-                {
-                    //hard event stop
-                    summons.DespawnAll();
-                }
-            }
-        }
-    };
-
-    CreatureAI* GetAI(Creature* creature) const override
-    {
-        return new npc_bilgewater_buccaneerAI(creature);
-    }
-};
-
-class npc_bilgewater_buccaneer_2 : public CreatureScript
-{
-    public:
-        npc_bilgewater_buccaneer_2() : CreatureScript("npc_bilgewater_buccaneer_2") {}
-
-    struct npc_bilgewater_buccaneer_2_AI : public ScriptedAI
-    {
-        npc_bilgewater_buccaneer_2_AI(Creature* creature) : ScriptedAI(creature), summons(creature)
-        {
-            me->SetControlled(true, UNIT_STATE_ROOT);
-        }
-
-        EventMap events;
-        SummonList summons;
-
-        void Reset() override
-        { 
-            events.Reset();
-        }
-
-        void SetVisibilityDetect(Unit* target, InvisibilityType type, bool apply)
-        {
-            if (apply)
-                target->m_invisibilityDetect.AddFlag(type);
-            else
-                target->m_invisibilityDetect.DelFlag(type);
-
-            target->m_invisibilityDetect.AddValue(type, apply ? 1 : -1);
-        }
-
-        Player * GetPassenger()
-        {
-            if(me->GetVehicleKit())
-                if(Unit* passanger = me->GetVehicleKit()->GetPassenger(0))
-                    return passanger->ToPlayer();
-            return NULL;
-        }
-
-        // Used for 2-nd phase vehicle summon
-        void IsSummonedBy(Unit* summoner) override
-        {
-            summoner->AddDelayedEvent(100, [summoner]() -> void
-            {
-                summoner->CastSpell(summoner, SPELL_REVEHICLE, true);
-            });
-        }
-
-        void UpdateAI(uint32 diff) override
-        {
-            events.Update(diff);
-
-            while (uint32 eventId = events.ExecuteEvent())
-            {
-                switch (eventId)
-                {
-                    case EVENT_PLAY_SOUND:
-                        if (Player* plr = GetPassenger())
-                        {
-                            plr->PlayDirectSound(SOUND_START_2, plr);
-                            events.ScheduleEvent(EVENT_PLAY_SOUND, 1000);
-                        }
-                        break;
-                    default:
-                        break;
-                }
-            }
-        }
-
-        void OnCharmed(bool apply) override
-        {
-            //AI should work all time. in original mode id't disabled
-        }
-
-        void PassengerBoarded(Unit* who, int8 /*seatId*/, bool apply) override
-        {
-            if (Player* player = who->ToPlayer())
-            {
-                if (apply)
-                {
-                    if (player->GetQuestStatus(QUEST_GOAL) == QUEST_STATUS_INCOMPLETE)
-                    {
-                        sCreatureTextMgr->SendChat(me, TEXT_VEH_ANNOUNCE, player->GetGUID());
-                        player->CastSpell(player, 76651, true);
-                        //SetVisibilityDetect(player, INVISIBILITY_UNK15, true);
-                        if (Creature* target = me->FindNearestCreature(NPC_PHASE_2_TARGET, 500.0f, true))
-                            me->SetFacingToObject(target);
-                    }
-                }else
-                {
-                    //SetVisibilityDetect(player, INVISIBILITY_UNK15, false);
-                    me->DespawnOrUnsummon();
-                }
-            }
-        }
-    };
-
-    CreatureAI* GetAI(Creature* creature) const override
-    {
-        return new npc_bilgewater_buccaneer_2_AI(creature);
-    }
-};
-
-int wp_steamwheedle_shark[8] = { WAIPOINTS_SUMMON_1, WAIPOINTS_SUMMON_2, WAIPOINTS_SUMMON_3, WAIPOINTS_SUMMON_4, WAIPOINTS_SUMMON_5, WAIPOINTS_SUMMON_6, WAIPOINTS_SUMMON_7, WAIPOINTS_SUMMON_8 };
-int final_point[8] = { 4, 3, 4, 4, 4, 5, 5, 5 };
-
-enum
-{
-    SPELL_BALL_HIT      = 69993,
-    SPELL_DEATH         = 29266,
-};
-
-// Steamwheedle Shark
+// HavenCore 8.3.7 npc_shark_gob port for 37114 (keeps the 7.3.5 ScriptName).
 class npc_steamwheedle_shark : public CreatureScript
 {
     public:
         npc_steamwheedle_shark() : CreatureScript("npc_steamwheedle_shark") { }
 
-        struct npc_steamwheedle_sharkAI : public npc_escortAI
-    {
-        npc_steamwheedle_sharkAI(Creature* creature) : npc_escortAI(creature) {}
-
-        uint8 _ID;
-        EventMap events;
-
-        void Reset() override { _ID = 0;}
-
-        void IsSummonedBy(Unit* summoner) override
+        struct npc_steamwheedle_sharkAI : public ScriptedAI
         {
-            // as at creation we didn't get spellId creation use event for check it.
-            events.ScheduleEvent(EVENT_START_SHARK, 1000);
-        }
+            npc_steamwheedle_sharkAI(Creature* creature) : ScriptedAI(creature) { }
 
-        void SpellHit(Unit* caster, SpellInfo const* spell) override
-        {
-            if (spell->Id == SPELL_BALL_HIT && !me->HasAura(SPELL_DEATH))
+            bool _reported = false;
+            EventMap events;
+
+            void Reset() override
             {
-                if (caster->GetTypeId() == TYPEID_UNIT && caster->ToCreature()->IsVehicle())
+                _reported = false;
+                events.Reset();
+                me->SetReactState(REACT_PASSIVE);
+                me->SetWalk(true);
+
+                // Static DB spawns of 37114 stay hidden in their own phase with
+                // aura 65050 and NOT_SELECTABLE; 37106's SAI removes 65050 on
+                // quest accept, so phase isolation prevents any flash-visible.
+                if (!me->ToTempSummon())
                 {
-                    if(caster->GetVehicleKit())
-                    if (Unit* passanger = caster->GetVehicleKit()->GetPassenger(0))
-                        if(Player* plr = passanger->ToPlayer())
-                        {
-                            plr->KilledMonsterCredit(me->GetEntry(), me->GetGUID());
-                            //check if we are on complete state
-                            if(plr->GetQuestStatus(QUEST_NECESSARY_ROUGHNESS) == QUEST_STATUS_COMPLETE)
-                            {
-                                if (caster->ToCreature() && caster->IsAIEnabled)
-                                    caster->ToCreature()->AI()->DoAction(EVENT_COMPLETE);
-                            }
-                        }
+                    if (!me->HasAura(SPELL_INVIS_DETECT_4))
+                        me->AddAura(SPELL_INVIS_DETECT_4, me);
+                    me->SetFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_NOT_SELECTABLE);
+                    me->SetPhaseMask(STATIC_SHARK_HIDDEN_PHASE, true);
+                    me->SetVisible(false);
+                    return;
                 }
-                me->CastSpell(me, SPELL_DEATH, true);
-                //hack for dummy effectof that spell.
-                me->SetFlag(UNIT_FIELD_FLAGS_2, UNIT_FLAG2_FEIGN_DEATH);
-                me->RemoveFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_PREVENT_EMOTES);
-                me->GetMotionMaster()->Clear(false);
-                me->GetMotionMaster()->MoveIdle();
+
+                // creature_template_addon applies 65050 (MOD_INVISIBILITY) to
+                // 37114 and 37106 SAI can re-apply it; strip both that and the
+                // NOT_SELECTABLE flag so the wave is always visible, targetable
+                // and shows normal health bars / mouseover state like retail.
+                me->RemoveAurasDueToSpell(SPELL_INVIS_DETECT_4);
+                me->RemoveFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_NOT_SELECTABLE);
+                me->SetPhaseMask(PHASEMASK_NORMAL, true);
+                me->SetVisible(true);
+                // When the vehicle's bomb kills a shark, drop its corpse after
+                // 1 second instead of the default 60s Corpse.Decay.NORMAL so
+                // TempSummon::UnSummon / SummonedCreatureDespawn fires quickly
+                // and the next wave can respawn on schedule. Sharks that reach
+                // the stop line still disappear normally via DespawnAll().
+                me->SetCorpseDelay(1);
+                events.ScheduleEvent(EVENT_START_SHARK, 3000);
+            }
+
+            void ReportSharkGone()
+            {
+                if (_reported)
+                    return;
+
+                _reported = true;
+                if (TempSummon* summon = me->ToTempSummon())
+                    if (Unit* summoner = summon->GetSummoner())
+                        if (Creature* vehicle = summoner->ToCreature())
+                            if (vehicle->IsAIEnabled)
+                                vehicle->AI()->DoAction(ACTION_SHARK_GONE);
+            }
+
+            // Snap the shark exactly onto the horizontal stop line 8 yards in
+            // front of the vehicle (X = -8258.910156), then report the arrival.
+            void SnapToStopLine()
+            {
+                float dirX = QUEST_SHARK_STOP_ANCHOR.GetPositionX() - QUEST_SHARK_ANCHOR.GetPositionX();
+                float dirY = QUEST_SHARK_STOP_ANCHOR.GetPositionY() - QUEST_SHARK_ANCHOR.GetPositionY();
+                float len = std::sqrt(dirX * dirX + dirY * dirY);
+                if (len < 0.001f)
+                {
+                    dirX = std::cos(QUEST_SHARK_ANCHOR.GetOrientation());
+                    dirY = std::sin(QUEST_SHARK_ANCHOR.GetOrientation());
+                    len = 1.0f;
+                }
+                dirX /= len;
+                dirY /= len;
+                float const sideX = -dirY;
+                float const sideY = dirX;
+                float const relX = me->GetPositionX() - QUEST_SHARK_ANCHOR.GetPositionX();
+                float const relY = me->GetPositionY() - QUEST_SHARK_ANCHOR.GetPositionY();
+                float const lateral = relX * sideX + relY * sideY;
+
+                me->GetMotionMaster()->Clear();
+                me->StopMoving();
+                float stopX = QUEST_SHARK_STOP_ANCHOR.GetPositionX() + sideX * lateral;
+                float stopY = QUEST_SHARK_STOP_ANCHOR.GetPositionY() + sideY * lateral;
+                float stopZ = QUEST_SHARK_STOP_ANCHOR.GetPositionZ();
+                me->UpdateAllowedPositionZ(stopX, stopY, stopZ);
+                me->SetPosition(Position(stopX, stopY, stopZ, QUEST_SHARK_STOP_ANCHOR.GetOrientation()));
+                ReportSharkGone();
+            }
+
+            void MovementInform(uint32 type, uint32 id) override
+            {
+                if (type != POINT_MOTION_TYPE || id != 1 || _reported)
+                    return;
+
+                SnapToStopLine();
+            }
+
+            void SpellHit(Unit* caster, SpellInfo const* spell) override
+            {
+                if (spell->Id != SPELL_THROW_FOOTBOMB || _reported)
+                    return;
+
+                if (caster->GetVehicleKit())
+                    if (Unit* passenger = caster->GetVehicleKit()->GetPassenger(0))
+                        if (Player* player = passenger->ToPlayer())
+                        {
+                            player->KilledMonsterCredit(me->GetEntry(), me->GetGUID());
+                        }
+
+                // Bombed sharks die on their own: mark reported without
+                // counting as an arrival, so the wave retires only when all
+                // surviving sharks have reached the horizontal stop line.
+                _reported = true;
+                caster->Kill(me);
                 me->DespawnOrUnsummon(1000);
             }
-        }
 
-        void WaypointReached(uint32 id) override
-        {
-            if(final_point[_ID]==id)
+            void UpdateAI(uint32 diff) override
             {
-                //quest event failed
-                if (TempSummon* summon = me->ToTempSummon())
+                if (!me->ToTempSummon())
                 {
-                    if (Unit* summoner = summon->GetSummoner())
-                        if (summoner->ToCreature() && summoner->IsAIEnabled)
-                            summoner->ToCreature()->AI()->DoAction(EVENT_FAIL);
+                    // Keep the 12 static DB spawns hidden in phase 2 even after
+                    // 37106 SAI removes 65050 on quest accept.
+                    if (!me->HasAura(SPELL_INVIS_DETECT_4))
+                        me->AddAura(SPELL_INVIS_DETECT_4, me);
+                    if (!me->HasFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_NOT_SELECTABLE))
+                        me->SetFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_NOT_SELECTABLE);
+                    if (me->GetPhaseMask() != STATIC_SHARK_HIDDEN_PHASE)
+                        me->SetPhaseMask(STATIC_SHARK_HIDDEN_PHASE, true);
+                    return;
+                }
+
+                // 37106 SAI may add 65050 on quest events; keep the wave visible.
+                if (me->HasAura(SPELL_INVIS_DETECT_4))
+                    me->RemoveAurasDueToSpell(SPELL_INVIS_DETECT_4);
+                if (me->HasFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_NOT_SELECTABLE))
+                    me->RemoveFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_NOT_SELECTABLE);
+
+                // Hard stop line 8 yards in front of the vehicle:
+                // (-8258.910156, 1484.429688, 41.499901). Never allow a shark
+                // to advance past it; stop and report as soon as it is reached.
+                float dirX = QUEST_SHARK_STOP_ANCHOR.GetPositionX() - QUEST_SHARK_ANCHOR.GetPositionX();
+                float dirY = QUEST_SHARK_STOP_ANCHOR.GetPositionY() - QUEST_SHARK_ANCHOR.GetPositionY();
+                float len = std::sqrt(dirX * dirX + dirY * dirY);
+                if (len < 0.001f)
+                {
+                    dirX = std::cos(QUEST_SHARK_ANCHOR.GetOrientation());
+                    dirY = std::sin(QUEST_SHARK_ANCHOR.GetOrientation());
+                    len = 1.0f;
+                }
+                dirX /= len;
+                dirY /= len;
+                float const sideX = -dirY;
+                float const sideY = dirX;
+
+                float const relX = me->GetPositionX() - QUEST_SHARK_ANCHOR.GetPositionX();
+                float const relY = me->GetPositionY() - QUEST_SHARK_ANCHOR.GetPositionY();
+                float const lateral = relX * sideX + relY * sideY;
+
+                float const past = (me->GetPositionX() - QUEST_SHARK_STOP_ANCHOR.GetPositionX()) * dirX
+                                 + (me->GetPositionY() - QUEST_SHARK_STOP_ANCHOR.GetPositionY()) * dirY;
+                if (!_reported && past > -0.35f)
+                    SnapToStopLine();
+
+                events.Update(diff);
+                while (uint32 eventId = events.ExecuteEvent())
+                {
+                    if (eventId != EVENT_START_SHARK)
+                        continue;
+
+                    // Advance the V formation into a horizontal line spread
+                    // left/right across the user's stop coordinate. X is pinned
+                    // to QUEST_SHARK_STOP_ANCHOR.X so no shark can ever walk
+                    // past the given coordinate before disappearing.
+                    float const relX = me->GetPositionX() - QUEST_SHARK_ANCHOR.GetPositionX();
+                    float const relY = me->GetPositionY() - QUEST_SHARK_ANCHOR.GetPositionY();
+                    float const lateral = relX * sideX + relY * sideY;
+
+                    float x = QUEST_SHARK_STOP_ANCHOR.GetPositionX();
+                    float y = QUEST_SHARK_STOP_ANCHOR.GetPositionY() + sideY * lateral;
+                    float z = QUEST_SHARK_STOP_ANCHOR.GetPositionZ();
+                    me->UpdateAllowedPositionZ(x, y, z);
+                    if (!_reported && me->GetDistance(x, y, z) < 0.25f)
+                        SnapToStopLine();
+                    else if (!_reported)
+                        me->GetMotionMaster()->MovePoint(1, x, y, z);
                 }
             }
-        }
+        };
 
-        void UpdateAI(uint32 diff) override
+        CreatureAI* GetAI(Creature* creature) const override
         {
-            npc_escortAI::UpdateAI(diff);
-            events.Update(diff);
-            while (uint32 eventId = events.ExecuteEvent())
-            {
-                switch (eventId)
-                {
-                    case EVENT_START_SHARK:
-                    {
-                        switch(me->GetUInt32Value(UNIT_FIELD_CREATED_BY_SPELL))
-                        {
-                            case SPELL_SUMMON:
-                                _ID = 0;
-                                AddWaypoint(0, -8289.612f, 1479.857f, 43.79533f, 0);
-                                AddWaypoint(1, -8288.619f, 1479.970f, 43.79533f, 5000);
-                                AddWaypoint(2, -8278.678f, 1481.103f, 43.17033f, 5000);
-                                AddWaypoint(3, -8268.736f, 1482.235f, 42.54533f, 5000);
-                                AddWaypoint(4, -8260.878f, 1483.131f, 42.17003f, 5000);
-                                break;
-                            case SPELL_SUMMON_2:
-                                _ID = 1;
-                                AddWaypoint(0, -8274.75f, 1484.469f, 42.92033f, 0);
-                                AddWaypoint(1, -8273.75f, 1484.46f, 42.92033f, 5000);
-                                AddWaypoint(2, -8264.75f, 1484.381f, 42.3981f, 5000);
-                                AddWaypoint(3, -8260.942f, 1484.347f, 42.1601f, 10000);
-                                break;
-                            case SPELL_SUMMON_3:
-                                _ID = 2;
-                                AddWaypoint(0, -8289.076f, 1487.813f, 43.92033f, 0);
-                                AddWaypoint(1, -8288.08f, 1487.72f, 43.92033f, 5000);
-                                AddWaypoint(2, -8281.107f, 1487.07f, 43.29533f, 5000);
-                                AddWaypoint(3, -8269.154f, 1485.957f, 42.67033f, 5000);
-                                AddWaypoint(4, -8261.186f, 1485.215f, 42.1481f, 5000);
-                                break;
-                            case SPELL_SUMMON_4:
-                                _ID = 3;
-                                AddWaypoint(0, -8282.017f, 1477.271f, 43.29533f, 0);
-                                AddWaypoint(1, -8281.041f, 1477.49f, 43.29533f, 5000);
-                                AddWaypoint(2, -8270.32f, 1479.907f, 42.67033f, 5000);
-                                AddWaypoint(3, -8261.549f, 1481.885f, 42.1481f, 5000);
-                                AddWaypoint(4, -8260.705f, 1482.075f, 42.1481f, 5000);
-                                break;
-                            case SPELL_SUMMON_5:
-                                _ID = 4;
-                                AddWaypoint(0, -8282.311f, 1490.609f, 43.54533f, 0);
-                                AddWaypoint(1, -8281.33f, 1490.41f, 43.54533f, 5000);
-                                AddWaypoint(2, -8273.486f, 1488.824f, 42.92033f, 5000);
-                                AddWaypoint(3, -8264.662f, 1487.04f, 42.3981f, 5000);
-                                AddWaypoint(4, -8260.743f, 1486.248f, 42.14829f, 5000);
-                                break;
-                            case SPELL_SUMMON_6:
-                                _ID = 5;
-                                AddWaypoint(0, -8296.1f, 1484.925f, 44.29533f, 0);
-                                AddWaypoint(1, -8295.1f, 1484.91f, 44.29533f, 5000);
-                                AddWaypoint(2, -8284.1f, 1484.749f, 43.54533f, 5000);
-                                AddWaypoint(3, -8274.1f, 1484.603f, 42.92033f, 5000);
-                                AddWaypoint(4, -8265.1f, 1484.471f, 42.3981f, 5000);
-                                AddWaypoint(5, -8260.942f, 1484.41f, 42.1481f, 5000);
-                                break;
-                            case SPELL_SUMMON_7:
-                                _ID = 6;
-                                AddWaypoint(0, -8295.637f, 1474.465f, 44.17033f, 0);
-                                AddWaypoint(1, -8294.66f, 1474.68f, 44.17033f, 5000);
-                                AddWaypoint(2, -8284.895f, 1476.818f, 43.54533f, 5000);
-                                AddWaypoint(3, -8274.152f, 1479.171f, 42.92033f, 5000);
-                                AddWaypoint(4, -8266.34f, 1480.882f, 42.3981f, 5000);
-                                AddWaypoint(5, -8260.713f, 1482.114f, 42.1481f, 5000);
-                                break;
-                            case SPELL_SUMMON_8:
-                                _ID = 7;
-                                AddWaypoint(0, -8295.589f, 1493.881f, 44.29533f, 0);
-                                AddWaypoint(1, -8294.611f, 1493.67f, 44.29533f, 5000);
-                                AddWaypoint(2, -8284.846f, 1491.561f, 43.67033f, 5000);
-                                AddWaypoint(3, -8275.08f, 1489.451f, 43.04533f, 5000);
-                                AddWaypoint(4, -8266.291f, 1487.553f, 42.5231f, 5000);
-                                AddWaypoint(5, -8260.721f, 1486.349f, 42.16659f, 5000);
-                                break;
-                            default:
-                                return;
-                        }
-                        Start(false, false);
-                        break;
-                    }
-                    default:
-                        break;
-                }
-            }
+            return new npc_steamwheedle_sharkAI(creature);
         }
- 
-    };
-
-    CreatureAI* GetAI(Creature* creature) const override
-    {
-        return new npc_steamwheedle_sharkAI(creature);
-    }
 };
 
 class spell_gen_stop_playing_current_music : public SpellScriptLoader
@@ -1929,9 +2247,7 @@ void AddSC_kezan()
     new npc_roling_friends_guard();
     new player_rolling_with_my_homies();
     new npc_bilgewater_buccaneer_click();
-    new npc_bilgewater_buccaneer();
-    new npc_bilgewater_buccaneer_2();
-    //new npc_steamwheedle_shark();
+    new npc_steamwheedle_shark();
     new spell_gen_stop_playing_current_music();
     new spell_gen_radio();
     new spell_great_bank_heist();
