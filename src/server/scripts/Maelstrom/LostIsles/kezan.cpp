@@ -18,6 +18,7 @@ start q14116 spell - 59087 phase 8
  */
 
 #include "ScriptPCH.h"
+#include "Config.h"
 #include "ScriptedEscortAI.h"
 #include "SpellMgr.h"
 #include "Player.h"
@@ -28,6 +29,7 @@ start q14116 spell - 59087 phase 8
 #include <unordered_set>
 #include <unordered_map>
 #include <array>
+#include <cmath>
 
 enum Kezan_quests
 {
@@ -2262,6 +2264,18 @@ enum KezanPartyEnsemble
     ITEM_LOTP_JACKET_MALE             = 60625, // Jacket and Pants (hotfixed to ItemSet 842)
 };
 
+// Optional party atmosphere for 14115 (Kezan.PartygoerPanic = 0 disables):
+// nearby guests shout and scurry away when Southsea pirates crash the party,
+// without affecting the 14113/14153 favor quest or need auras.
+enum KezanPartyPanic
+{
+    QUEST_PIRATE_PARTY_CRASHERS       = 14115,
+    NPC_PIRATE_PARTY_CRASHER          = 35200,
+    TALK_PANIC                        = 10,
+    PANIC_MOVE_POINT                  = 42,
+    PANIC_COOLDOWN_MS                 = 30000,
+};
+
 class player_kezan_party_ensemble : public PlayerScript
 {
     public:
@@ -2269,7 +2283,16 @@ class player_kezan_party_ensemble : public PlayerScript
 
         void OnQuestAccept(Player* player, Quest const* quest) override
         {
-            if (!player || !quest || !IsPartyQuest(quest->GetQuestId()))
+            if (!player || !quest)
+                return;
+
+            if (quest->GetQuestId() == QUEST_PIRATE_PARTY_CRASHERS)
+            {
+                TriggerPartygoerPanic(player, nullptr);
+                return;
+            }
+
+            if (!IsPartyQuest(quest->GetQuestId()))
                 return;
 
             // Keep the gear worn before the party so it can be restored on turn-in / abandon.
@@ -2302,7 +2325,19 @@ class player_kezan_party_ensemble : public PlayerScript
             RestoreGear(player);
         }
 
+        void OnEnterCombat(Player* player, Unit* target) override
+        {
+            if (!player || !target || target->GetEntry() != NPC_PIRATE_PARTY_CRASHER)
+                return;
+
+            if (player->GetQuestStatus(QUEST_PIRATE_PARTY_CRASHERS) != QUEST_STATUS_INCOMPLETE)
+                return;
+
+            TriggerPartygoerPanic(player, target);
+        }
+
     private:
+        void TriggerPartygoerPanic(Player* player, Unit* threat);
         static bool IsPartyQuest(uint32 questId)
         {
             return questId == QUEST_LIFE_OF_THE_PARTY_MALE || questId == QUEST_LIFE_OF_THE_PARTY_FEMALE;
@@ -2377,6 +2412,7 @@ class player_kezan_party_ensemble : public PlayerScript
         }
 
         std::unordered_map<ObjectGuid, std::array<uint32, 3>> _originalGear;
+        std::unordered_map<ObjectGuid, uint32> _lastPanic;
 };
 
 // 14113 / 14153 - Kezan Partygoer (35175 / 35186).
@@ -2471,6 +2507,28 @@ struct npc_kezan_partygoer : public ScriptedAI
         // all shout at once when the party starts.
         _needTalkTimer = urand(20000, 60000);
         _happyTimer = 0;
+        _panicTimer = 0;
+    }
+
+    void Panic(Unit* threat)
+    {
+        if (!me || me->HasAura(SPELL_HAPPY_PARTYGOER) || _panicTimer)
+            return;
+
+        sCreatureTextMgr->SendChat(me, TALK_PANIC, ObjectGuid::Empty, CHAT_MSG_MONSTER_SAY,
+            LANG_UNIVERSAL, TEXT_RANGE_NORMAL, 0, TEAM_OTHER, false, nullptr, true);
+
+        float angle = threat ? me->GetAngle(threat) + 3.14159265f : float(urand(0, 6283)) / 1000.0f;
+        float dist = float(urand(600, 1100));
+        float x = me->GetPositionX() + std::cos(angle) * dist;
+        float y = me->GetPositionY() + std::sin(angle) * dist;
+        float z = me->GetMap()->GetHeight(x, y, me->GetPositionZ(), true);
+        if (z != INVALID_HEIGHT)
+            me->GetMotionMaster()->MovePoint(PANIC_MOVE_POINT, x, y, z);
+
+        // Pause need yells while scurrying; the caller's quest logic stays untouched.
+        _needTalkTimer = 0;
+        _panicTimer = urand(3500, 5500);
     }
 
     void SpellHit(Unit* caster, SpellInfo const* spell) override
@@ -2502,10 +2560,28 @@ struct npc_kezan_partygoer : public ScriptedAI
 
         _needTalkTimer = 0;
         _happyTimer = 30000;
+        if (_panicTimer)
+        {
+            _panicTimer = 0;
+            me->GetMotionMaster()->MoveTargetedHome();
+        }
     }
 
     void UpdateAI(uint32 diff) override
     {
+        if (_panicTimer)
+        {
+            if (_panicTimer <= diff)
+            {
+                _panicTimer = 0;
+                me->GetMotionMaster()->MoveTargetedHome();
+                _needTalkTimer = urand(120000, 480000);
+            }
+            else
+                _panicTimer -= diff;
+            return;
+        }
+
         if (_happyTimer)
         {
             if (_happyTimer <= diff)
@@ -2533,7 +2609,44 @@ private:
     uint8 _selectedNeed = 0;
     uint32 _needTalkTimer = 0;
     uint32 _happyTimer = 0;
+    uint32 _panicTimer = 0;
 };
+
+void player_kezan_party_ensemble::TriggerPartygoerPanic(Player* player, Unit* threat)
+{
+    if (!sConfigMgr->GetBoolDefault("Kezan.PartygoerPanic", true))
+        return;
+
+    uint32 const now = getMSTime();
+    uint32& last = _lastPanic[player->GetGUID()];
+    if (last && now - last < PANIC_COOLDOWN_MS)
+        return;
+    last = now;
+
+    std::list<Creature*> guests;
+    for (uint32 entry : { uint32(35175), uint32(35186) })
+    {
+        Trinity::AllCreaturesOfEntryInRange check(player, entry, 40.0f);
+        Trinity::CreatureListSearcher<Trinity::AllCreaturesOfEntryInRange> searcher(player, guests, check);
+        player->VisitNearbyObject(40.0f, searcher);
+    }
+
+    uint32 maxPanic = urand(3, 5);
+    for (Creature* guest : guests)
+    {
+        if (!maxPanic)
+            break;
+        if (!guest->GetAI() || guest->HasAura(SPELL_HAPPY_PARTYGOER))
+            continue;
+
+        npc_kezan_partygoer* ai = dynamic_cast<npc_kezan_partygoer*>(guest->GetAI());
+        if (!ai)
+            continue;
+
+        ai->Panic(threat);
+        --maxPanic;
+    }
+}
 
 // 66912
 class spell_kezan_fireworks : public SpellScript
