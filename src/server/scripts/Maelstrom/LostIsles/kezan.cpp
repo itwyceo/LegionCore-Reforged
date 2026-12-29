@@ -2472,6 +2472,24 @@ struct npc_kezan_partygoer : public ScriptedAI
         uint8 thanksTalk;
     };
 
+    struct PartyQuestPlayerCheck
+    {
+        PartyQuestPlayerCheck(WorldObject const* obj, float range) : _obj(obj), _range(range) { }
+
+        bool operator()(Player* player) const
+        {
+            if (!player || !player->IsAlive())
+                return false;
+            if (!player->IsWithinDist(_obj, _range, false))
+                return false;
+            return player->GetQuestStatus(QUEST_LIFE_OF_THE_PARTY_MALE) == QUEST_STATUS_INCOMPLETE ||
+                   player->GetQuestStatus(QUEST_LIFE_OF_THE_PARTY_FEMALE) == QUEST_STATUS_INCOMPLETE;
+        }
+
+        WorldObject const* _obj;
+        float _range;
+    };
+
     static NeedEntry const* GetNeed(uint8 index)
     {
         static NeedEntry const needs[5] =
@@ -2595,7 +2613,16 @@ struct npc_kezan_partygoer : public ScriptedAI
         {
             if (_needTalkTimer <= diff)
             {
-                Talk(GetNeed(_selectedNeed)->needTalk);
+                // Guests stay visible during 14115 for the panic reaction, but favors
+                // can only be turned in on 14113/14153. Skip the request yell unless
+                // a nearby player is actually on that quest; keep the need aura.
+                Player* questPlayer = nullptr;
+                PartyQuestPlayerCheck check(me, 30.0f);
+                Trinity::PlayerSearcher<PartyQuestPlayerCheck> searcher(me, questPlayer, check);
+                me->VisitNearbyObject(30.0f, searcher);
+                if (questPlayer)
+                    Talk(GetNeed(_selectedNeed)->needTalk);
+
                 // 58 partygoers share this AI; space out repeat reminders so the
                 // party chat does not flood the log.
                 _needTalkTimer = urand(120000, 480000);
