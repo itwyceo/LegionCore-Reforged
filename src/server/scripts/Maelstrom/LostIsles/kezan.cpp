@@ -2257,6 +2257,7 @@ enum KezanPartyEnsemble
 
     SPELL_LOTP_OUTFIT_FEMALE          = 66927,
     SPELL_LOTP_OUTFIT_MALE            = 66928,
+    SPELL_LOTP_DISARM                 = 66985, // Forced by 66927/66928 (MOD_DISARM / OFFHAND / RANGED)
 
     ITEM_LOTP_NECK                    = 47045, // Shiny Bling (hotfixed to neck, ItemSet 842)
     ITEM_LOTP_HEAD                    = 60622, // Cool Shades (hotfixed to ItemSet 842)
@@ -2395,6 +2396,9 @@ class player_kezan_party_ensemble : public PlayerScript
 
             player->RemoveAurasDueToSpell(SPELL_LOTP_OUTFIT_FEMALE);
             player->RemoveAurasDueToSpell(SPELL_LOTP_OUTFIT_MALE);
+            // 66927/66928 force-cast 66985, a permanent disarm (Aura 67/254/278)
+            // that blocks both weapon attacks and unequipping the weapon.
+            player->RemoveAurasDueToSpell(SPELL_LOTP_DISARM);
 
             auto it = _originalGear.find(player->GetGUID());
             if (it == _originalGear.end())
