@@ -2246,8 +2246,8 @@ class player_rolling_with_my_homies : public PlayerScript
 // ItemSet 842 (ItemSetSpell 2764, Threshold=3), applied natively by the core's
 // AddItemsSetItem -> ApplyEquipSpell. 66927/66928 (Life of the Party: Outfit -
 // Female/Male) holster the weapons; the dressed-up look comes from equipping the
-// three set pieces: Cool Shades (47163/47164, head), Dress / Jacket and Pants
-// (47166/47165, chest) and Shiny Bling (47045, neck).
+// three set pieces: Cool Shades (60622, head), Dress / Jacket and Pants
+// (60624/60625, chest) and Shiny Bling (47045, neck).
 enum KezanPartyEnsemble
 {
     QUEST_LIFE_OF_THE_PARTY_MALE      = 14113,
@@ -2257,10 +2257,9 @@ enum KezanPartyEnsemble
     SPELL_LOTP_OUTFIT_MALE            = 66928,
 
     ITEM_LOTP_NECK                    = 47045, // Shiny Bling (hotfixed to neck, ItemSet 842)
-    ITEM_LOTP_HEAD_FEMALE             = 47163, // [UNUSED]Cool Shades
-    ITEM_LOTP_DRESS_FEMALE            = 47166, // [UNUSED]Dress
-    ITEM_LOTP_HEAD_MALE               = 47164, // [UNUSED]Cool Shades
-    ITEM_LOTP_JACKET_MALE             = 47165, // [UNUSED]Jacket and Pants
+    ITEM_LOTP_HEAD                    = 60622, // Cool Shades (hotfixed to ItemSet 842)
+    ITEM_LOTP_DRESS_FEMALE            = 60624, // Dress (hotfixed to ItemSet 842)
+    ITEM_LOTP_JACKET_MALE             = 60625, // Jacket and Pants (hotfixed to ItemSet 842)
 };
 
 class player_kezan_party_ensemble : public PlayerScript
@@ -2282,7 +2281,7 @@ class player_kezan_party_ensemble : public PlayerScript
 
             bool female = player->getGender() == GENDER_FEMALE;
             player->CastSpell(player, female ? SPELL_LOTP_OUTFIT_FEMALE : SPELL_LOTP_OUTFIT_MALE, true);
-            EquipCostumeItem(player, female ? ITEM_LOTP_HEAD_FEMALE : ITEM_LOTP_HEAD_MALE);
+            EquipCostumeItem(player, ITEM_LOTP_HEAD);
             EquipCostumeItem(player, female ? ITEM_LOTP_DRESS_FEMALE : ITEM_LOTP_JACKET_MALE);
             EquipCostumeItem(player, ITEM_LOTP_NECK);
         }
@@ -2353,8 +2352,7 @@ class player_kezan_party_ensemble : public PlayerScript
         void RestoreGear(Player* player)
         {
             uint32 const costumeItems[] = {
-                ITEM_LOTP_HEAD_FEMALE, ITEM_LOTP_HEAD_MALE,
-                ITEM_LOTP_DRESS_FEMALE, ITEM_LOTP_JACKET_MALE
+                ITEM_LOTP_HEAD, ITEM_LOTP_DRESS_FEMALE, ITEM_LOTP_JACKET_MALE
             };
             for (uint32 entry : costumeItems)
                 player->DestroyItemCount(entry, 1, true, true);
