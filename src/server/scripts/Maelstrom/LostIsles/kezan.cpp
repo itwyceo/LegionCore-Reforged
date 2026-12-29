@@ -2530,8 +2530,9 @@ struct npc_kezan_partygoer : public ScriptedAI
             if (_needTalkTimer <= diff)
             {
                 Talk(GetNeed(_selectedNeed)->needTalk);
-                // ~60s average, tightened from 10-120s to avoid bursts of 10s yells.
-                _needTalkTimer = urand(40000, 80000);
+                // 58 partygoers share this AI; space out repeat reminders so the
+                // party chat does not flood the log.
+                _needTalkTimer = urand(120000, 480000);
             }
             else
                 _needTalkTimer -= diff;
