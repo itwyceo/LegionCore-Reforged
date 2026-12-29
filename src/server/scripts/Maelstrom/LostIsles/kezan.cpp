@@ -2611,8 +2611,9 @@ struct npc_kezan_partygoer : public ScriptedAI
             if (_panicTimer <= diff)
             {
                 _panicTimer = 0;
-                me->GetMotionMaster()->MoveTargetedHome();
-                _needTalkTimer = urand(120000, 480000);
+                // Scurry out of sight, then despawn and come back on the normal
+                // creature respawn timer (spawntimesecs) instead of running home.
+                me->DespawnOrUnsummon();
             }
             else
                 _panicTimer -= diff;
