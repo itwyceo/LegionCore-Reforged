@@ -2351,22 +2351,12 @@ class player_kezan_party_ensemble : public PlayerScript
 
         void RestoreGear(Player* player)
         {
+            // All three ensemble pieces (including Shiny Bling) are consumed on turn-in / abandon.
             uint32 const costumeItems[] = {
-                ITEM_LOTP_HEAD, ITEM_LOTP_DRESS_FEMALE, ITEM_LOTP_JACKET_MALE
+                ITEM_LOTP_HEAD, ITEM_LOTP_DRESS_FEMALE, ITEM_LOTP_JACKET_MALE, ITEM_LOTP_NECK
             };
             for (uint32 entry : costumeItems)
                 player->DestroyItemCount(entry, 1, true, true);
-
-            // Unequip Shiny Bling without destroying it (it belongs to quest 14109/14110).
-            if (Item* neck = player->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_NECK))
-            {
-                if (neck->GetEntry() == ITEM_LOTP_NECK)
-                {
-                    ItemPosCountVec dest;
-                    if (player->CanStoreItem(NULL_BAG, NULL_SLOT, dest, neck, true) == EQUIP_ERR_OK && !dest.empty())
-                        player->SwapItem(neck->GetPos(), dest[0].pos);
-                }
-            }
 
             player->RemoveAurasDueToSpell(SPELL_LOTP_OUTFIT_FEMALE);
             player->RemoveAurasDueToSpell(SPELL_LOTP_OUTFIT_MALE);
