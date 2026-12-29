@@ -2540,13 +2540,28 @@ struct npc_kezan_partygoer : public ScriptedAI
         sCreatureTextMgr->SendChat(me, TALK_PANIC, ObjectGuid::Empty, CHAT_MSG_MONSTER_SAY,
             LANG_UNIVERSAL, TEXT_RANGE_NORMAL, 0, TEAM_OTHER, false, nullptr, true);
 
+        // Kezan's party terrace (map tiles 0648_47_28 / 47_29) has no vmap data
+        // on this core, so Map::GetHeight() falls back to the raw terrain height
+        // far below the terrace. Moving to that Z makes the guest vanish into the
+        // ground, so keep the current terrace height and stay inside the party area.
+        float const z = me->GetPositionZ();
         float angle = threat ? me->GetAngle(threat) + 3.14159265f : float(urand(0, 6283)) / 1000.0f;
-        float dist = float(urand(600, 1100));
+        float dist = float(urand(500, 900));
         float x = me->GetPositionX() + std::cos(angle) * dist;
         float y = me->GetPositionY() + std::sin(angle) * dist;
-        float z = me->GetMap()->GetHeight(x, y, me->GetPositionZ(), true);
-        if (z != INVALID_HEIGHT)
-            me->GetMotionMaster()->MovePoint(PANIC_MOVE_POINT, x, y, z);
+
+        float const centerX = -8488.0f;
+        float const centerY = 1341.0f;
+        float dx = x - centerX;
+        float dy = y - centerY;
+        float radius = std::sqrt(dx * dx + dy * dy);
+        if (radius > 55.0f)
+        {
+            x = centerX + dx * (55.0f / radius);
+            y = centerY + dy * (55.0f / radius);
+        }
+
+        me->GetMotionMaster()->MovePoint(PANIC_MOVE_POINT, x, y, z);
 
         // Pause need yells while scurrying; the caller's quest logic stays untouched.
         _needTalkTimer = 0;
