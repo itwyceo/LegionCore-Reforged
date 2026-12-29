@@ -2477,7 +2477,9 @@ struct npc_kezan_partygoer : public ScriptedAI
             me->AddAura(SPELL_COSMETIC_DRUNKEN, me);
         }
 
-        _needTalkTimer = urand(10000, 120000);
+        // 58 partygoers share this AI; keep the first request gentle and subsequent
+        // reminders spaced out so the party chat does not flood the log.
+        _needTalkTimer = urand(20000, 60000);
         _happyTimer = 0;
     }
 
@@ -2528,7 +2530,7 @@ struct npc_kezan_partygoer : public ScriptedAI
             if (_needTalkTimer <= diff)
             {
                 Talk(GetNeed(_selectedNeed)->needTalk);
-                _needTalkTimer = urand(10000, 120000);
+                _needTalkTimer = urand(120000, 480000);
             }
             else
                 _needTalkTimer -= diff;
