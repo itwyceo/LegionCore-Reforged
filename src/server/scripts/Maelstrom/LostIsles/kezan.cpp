@@ -1978,6 +1978,8 @@ public:
 enum KajamiteSlaveData
 {
     GO_KAJAMITE_DEPOSIT_SLAVE   = 195488,
+    GO_KAJAMITE_DEPOSIT_ALT     = 202593, // Kaja'mite Deposit (respawned variant)
+    KAJAMITE_DEPOSIT_CHECK_MS   = 250,
 };
 
 float constexpr KAJAMITE_DEPOSIT_DIST     = 10.0f;
@@ -2005,11 +2007,11 @@ public:
         void Reset() override
         {
             _state = STATE_MINING;
-            _checkTimer = 500;
+            _checkTimer = KAJAMITE_DEPOSIT_CHECK_MS;
             _reactionTimer = 0;
             _moveTimer = 0;
             _depositGUID.Clear();
-            if (GameObject* deposit = FindAvailableDeposit())
+            if (GameObject* deposit = FindDepositInRange())
             {
                 _depositGUID = deposit->GetGUID();
                 me->SetFacingToObject(deposit);
@@ -2022,10 +2024,11 @@ public:
             if (!_enabled)
                 return;
 
+            // Periodic check: is there a mineable Kaja'mite Deposit within 10 yards?
             if (_checkTimer <= diff)
             {
-                _checkTimer = 500;
-                GameObject* deposit = FindAvailableDeposit();
+                _checkTimer = KAJAMITE_DEPOSIT_CHECK_MS;
+                GameObject* deposit = FindDepositInRange();
                 if (deposit)
                 {
                     if (_state != STATE_MINING)
@@ -2042,20 +2045,23 @@ public:
                         me->HandleEmoteCommand(EMOTE_STATE_WORK_MINING);
                         me->SetFacingToObject(deposit);
                     }
-                    else if (_depositGUID != deposit->GetGUID())
+                    else
                     {
-                        _depositGUID = deposit->GetGUID();
-                        me->SetFacingToObject(deposit);
+                        // Re-assert mining emote and facing on every check so a deposit
+                        // that appeared after the slave spawned is always picked up.
+                        if (_depositGUID != deposit->GetGUID())
+                            _depositGUID = deposit->GetGUID();
                         if (me->GetUInt32Value(UNIT_FIELD_EMOTE_STATE) != EMOTE_STATE_WORK_MINING)
                         {
                             me->SetUInt32Value(UNIT_FIELD_EMOTE_STATE, EMOTE_STATE_WORK_MINING);
                             me->HandleEmoteCommand(EMOTE_STATE_WORK_MINING);
                         }
+                        me->SetFacingToObject(deposit);
                     }
                 }
                 else if (_state == STATE_MINING)
                 {
-                    // Deposit blown up: react within ~3s (0.5s poll + 2.0~2.5s delay).
+                    // No deposit within 10 yards: react within ~3s (0.25s poll + 2.0~2.5s delay).
                     _state = STATE_REACTING;
                     _reactionTimer = urand(2000, 2500);
                 }
@@ -2078,21 +2084,31 @@ public:
         }
 
     private:
-        GameObject* FindAvailableDeposit() const
+        // Detect a mineable Kaja'mite Deposit within 10 yards.
+        // Avoid isSpawned()/GO_READY alone: a respawned deposit can temporarily
+        // carry a non-zero respawn timestamp or leftover loot state, and would be
+        // skipped so the slave would neither mine nor start wandering.
+        GameObject* FindDepositInRange() const
         {
-            std::list<GameObject*> deposits;
-            me->GetGameObjectListWithEntryInGrid(deposits, GO_KAJAMITE_DEPOSIT_SLAVE, KAJAMITE_DEPOSIT_DIST);
+            uint32 const depositEntries[] = { GO_KAJAMITE_DEPOSIT_SLAVE, GO_KAJAMITE_DEPOSIT_ALT };
             GameObject* best = nullptr;
             float bestDist = KAJAMITE_DEPOSIT_DIST;
-            for (GameObject* go : deposits)
+            uint32 now = GameTime::GetGameTime();
+            for (uint32 entry : depositEntries)
             {
-                if (!go->isSpawned() || go->getLootState() != GO_READY)
-                    continue;
-                float dist = me->GetDistance(go);
-                if (dist < bestDist)
+                std::list<GameObject*> deposits;
+                me->GetGameObjectListWithEntryInGrid(deposits, entry, KAJAMITE_DEPOSIT_DIST);
+                for (GameObject* go : deposits)
                 {
-                    bestDist = dist;
-                    best = go;
+                    if (go->getLootState() == GO_JUST_DEACTIVATED ||
+                        go->GetRespawnTime() > now)
+                        continue;
+                    float dist = me->GetDistance2d(go);
+                    if (dist < bestDist)
+                    {
+                        bestDist = dist;
+                        best = go;
+                    }
                 }
             }
             return best;
