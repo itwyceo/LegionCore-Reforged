@@ -1971,6 +1971,38 @@ public:
     }
 };
 
+// 14124 - Remove leftover Kaja'mite Chunk (195492) objects around the player when
+// the objective is completed or the quest is turned in, so no pickup cursor remains.
+class player_kezan_kajamite_cleanup : public PlayerScript
+{
+public:
+    player_kezan_kajamite_cleanup() : PlayerScript("player_kezan_kajamite_cleanup") { }
+
+    void OnQuestComplete(Player* player, Quest const* quest) override
+    {
+        if (quest && quest->GetQuestId() == QUEST_LIBERATE_KAJAMITE)
+            RemoveChunksAroundPlayer(player);
+    }
+
+    void OnQuestReward(Player* player, Quest const* quest) override
+    {
+        if (quest && quest->GetQuestId() == QUEST_LIBERATE_KAJAMITE)
+            RemoveChunksAroundPlayer(player);
+    }
+
+private:
+    void RemoveChunksAroundPlayer(Player* player) const
+    {
+        if (!player)
+            return;
+
+        std::list<GameObject*> chunks;
+        player->GetGameObjectListWithEntryInGrid(chunks, GO_KAJAMITE_CHUNK, 10.0f);
+        for (GameObject* chunk : chunks)
+            chunk->Delete();
+    }
+};
+
 // 35239 - Troll Slave: waits beside a Kaja'mite Deposit doing mining emote 233.
 // When the deposit is blown up with the 14124 kablooey bomb (item 48768), the slave
 // stops mining within ~2 seconds and wanders in a small radius; once the deposit
@@ -2928,6 +2960,7 @@ void AddSC_kezan()
     new spell_gen_bank_hacking_spell();
     new npc_hack_bank_controller();
     new go_kajamite_deposit();
+    new player_kezan_kajamite_cleanup();
     new npc_kezan_kajamite_slave();
     new spell_kezan_gasbot_master();
     new npc_kezan_gasbot();
