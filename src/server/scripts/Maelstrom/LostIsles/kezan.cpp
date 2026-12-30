@@ -1946,6 +1946,16 @@ enum misc_data
     GO_KAJAMITE_CHUNK       = 195492, //Kaja'mite Chunk
 };
 
+enum KajamiteSlaveData
+{
+    NPC_KAJAMITE_SLAVE          = 35239,
+    GO_KAJAMITE_DEPOSIT_SLAVE   = 195488,
+    ACTION_KAJAMITE_DEPOSIT_BLOWN = 1,
+};
+
+float constexpr KAJAMITE_DEPOSIT_DIST     = 10.0f;
+float constexpr KAJAMITE_SLAVE_WANDER_RAD = 3.0f;
+
 class go_kajamite_deposit : public GameObjectScript
 {
 public:
@@ -1957,6 +1967,14 @@ public:
         {
             go->SendCustomAnim(0);
             go->SetLootState(GO_JUST_DEACTIVATED);
+
+            // Tell nearby Kaja'mite slaves (35239) directly so their reaction does
+            // not depend on catching the GO in its short deactivation frame.
+            std::list<Creature*> slaves;
+            go->GetCreatureListWithEntryInGrid(slaves, NPC_KAJAMITE_SLAVE, KAJAMITE_DEPOSIT_DIST);
+            for (Creature* slave : slaves)
+                if (slave->GetAI())
+                    slave->GetAI()->DoAction(ACTION_KAJAMITE_DEPOSIT_BLOWN);
 
             uint8 count = urand(1, 4);
             Position pos;
@@ -1975,14 +1993,6 @@ public:
 // When the deposit is blown up with the 14124 kablooey bomb (item 48768), the slave
 // stops mining within ~3 seconds and wanders in a small radius; once the deposit
 // respawns, it stops wandering, faces the deposit and resumes mining emote 233.
-enum KajamiteSlaveData
-{
-    GO_KAJAMITE_DEPOSIT_SLAVE   = 195488,
-};
-
-float constexpr KAJAMITE_DEPOSIT_DIST     = 10.0f;
-float constexpr KAJAMITE_SLAVE_WANDER_RAD = 3.0f;
-
 class npc_kezan_kajamite_slave : public CreatureScript
 {
 public:
@@ -2017,6 +2027,15 @@ public:
             }
         }
 
+        void DoAction(int32 action) override
+        {
+            if (action == ACTION_KAJAMITE_DEPOSIT_BLOWN && _enabled && _state == STATE_MINING)
+            {
+                _state = STATE_REACTING;
+                _reactionTimer = urand(2000, 2500);
+            }
+        }
+
         void UpdateAI(uint32 diff) override
         {
             if (!_enabled)
@@ -2042,15 +2061,19 @@ public:
                         me->HandleEmoteCommand(EMOTE_STATE_WORK_MINING);
                         me->SetFacingToObject(deposit);
                     }
-                    else if (_depositGUID != deposit->GetGUID())
+                    else
                     {
-                        _depositGUID = deposit->GetGUID();
-                        me->SetFacingToObject(deposit);
+                        // Re-assert facing and mining emote for a respawned deposit even
+                        // when the AI never left STATE_MINING (e.g. deposit was absent at
+                        // creature spawn and appeared later through the respawn timer).
+                        if (_depositGUID != deposit->GetGUID())
+                            _depositGUID = deposit->GetGUID();
                         if (me->GetUInt32Value(UNIT_FIELD_EMOTE_STATE) != EMOTE_STATE_WORK_MINING)
                         {
                             me->SetUInt32Value(UNIT_FIELD_EMOTE_STATE, EMOTE_STATE_WORK_MINING);
                             me->HandleEmoteCommand(EMOTE_STATE_WORK_MINING);
                         }
+                        me->SetFacingToObject(deposit);
                     }
                 }
                 else if (_state == STATE_MINING)
@@ -2086,7 +2109,11 @@ public:
             float bestDist = KAJAMITE_DEPOSIT_DIST;
             for (GameObject* go : deposits)
             {
-                if (!go->isSpawned() || go->getLootState() != GO_READY)
+                // A respawned deposit can carry a non-zero respawn timestamp or a
+                // loot state left over from the blast; only exclude deposits whose
+                // respawn timer is still running or that are mid-deactivation.
+                if (go->getLootState() == GO_JUST_DEACTIVATED ||
+                    go->GetRespawnTime() > GameTime::GetGameTime())
                     continue;
                 float dist = me->GetDistance(go);
                 if (dist < bestDist)
