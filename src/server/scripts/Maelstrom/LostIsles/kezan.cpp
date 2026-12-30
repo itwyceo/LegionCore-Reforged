@@ -1973,7 +1973,7 @@ public:
 
 // 35239 - Troll Slave: waits beside a Kaja'mite Deposit doing mining emote 233.
 // When the deposit is blown up with the 14124 kablooey bomb (item 48768), the slave
-// stops mining within ~3 seconds and wanders in a small radius; once the deposit
+// stops mining within ~2 seconds and wanders in a small radius; once the deposit
 // respawns, it stops wandering, faces the deposit and resumes mining emote 233.
 enum KajamiteSlaveData
 {
@@ -2061,9 +2061,9 @@ public:
                 }
                 else if (_state == STATE_MINING)
                 {
-                    // No deposit within 10 yards: react within ~3s (0.25s poll + 2.0~2.5s delay).
+                    // No deposit within 10 yards: react within ~2s (0.25s poll + 1.0~1.5s delay).
                     _state = STATE_REACTING;
-                    _reactionTimer = urand(2000, 2500);
+                    _reactionTimer = urand(1000, 1500);
                 }
             }
             else
@@ -2079,8 +2079,16 @@ public:
                 else
                     _reactionTimer -= diff;
             }
-            else if (_state == STATE_WANDERING && _moveTimer <= diff)
-                WanderStep();
+            else if (_state == STATE_WANDERING)
+            {
+                // Keep the mining emote cleared while wandering.
+                if (me->GetUInt32Value(UNIT_FIELD_EMOTE_STATE) != 0)
+                    me->SetUInt32Value(UNIT_FIELD_EMOTE_STATE, 0);
+                if (_moveTimer <= diff)
+                    WanderStep();
+                else
+                    _moveTimer -= diff;
+            }
         }
 
     private:
@@ -2132,8 +2140,9 @@ public:
             float x = home.m_positionX + std::cos(angle) * dist;
             float y = home.m_positionY + std::sin(angle) * dist;
             // Keep the terrace height: no vmtile under Kezan's mine (map 648, grid 47/28-29),
-            // GetHeight would drop the slave through the floor.
-            me->GetMotionMaster()->MovePoint(1, x, y, me->GetPositionZ());
+            // GetHeight would drop the slave through the floor. Disable path generation
+            // (no navmesh there) so the point move is not rejected or recalculated.
+            me->GetMotionMaster()->MovePoint(1, x, y, me->GetPositionZ(), false);
             _moveTimer = urand(2000, 4000);
         }
 
