@@ -2145,6 +2145,10 @@ public:
             float dist = frand(0.5f, KAJAMITE_SLAVE_WANDER_RAD);
             float x = home.m_positionX + std::cos(angle) * dist;
             float y = home.m_positionY + std::sin(angle) * dist;
+            // Walk, never run: PointMovementGenerator does not set MOVEMENTFLAG_WALKING,
+            // and MoveSplineInit takes it from the unit, so without SetWalk(true) the
+            // client plays the run animation even when speed_walk == speed_run.
+            me->SetWalk(true);
             // Keep the terrace height: no vmtile under Kezan's mine (map 648, grid 47/28-29),
             // GetHeight would drop the slave through the floor. Disable path generation
             // (no navmesh there) so the point move is not rejected or recalculated.
