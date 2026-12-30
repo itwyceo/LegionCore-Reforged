@@ -1971,6 +1971,170 @@ public:
     }
 };
 
+// 35239 - Troll Slave: waits beside a Kaja'mite Deposit doing mining emote 233.
+// When the deposit is blown up with the 14124 kablooey bomb (item 48768), the slave
+// stops mining within ~3 seconds and wanders in a small radius; once the deposit
+// respawns, it stops wandering, faces the deposit and resumes mining emote 233.
+enum KajamiteSlaveData
+{
+    GO_KAJAMITE_DEPOSIT_SLAVE   = 195488,
+};
+
+float constexpr KAJAMITE_DEPOSIT_DIST     = 10.0f;
+float constexpr KAJAMITE_SLAVE_WANDER_RAD = 3.0f;
+
+class npc_kezan_kajamite_slave : public CreatureScript
+{
+public:
+    npc_kezan_kajamite_slave() : CreatureScript("npc_kezan_kajamite_slave") { }
+
+    struct npc_kezan_kajamite_slaveAI : public ScriptedAI
+    {
+        enum State
+        {
+            STATE_MINING = 0,
+            STATE_REACTING,
+            STATE_WANDERING
+        };
+
+        npc_kezan_kajamite_slaveAI(Creature* creature) : ScriptedAI(creature)
+        {
+            _enabled = sConfigMgr->GetBoolDefault("Kezan.KajamiteSlaveWander", true);
+        }
+
+        void Reset() override
+        {
+            _state = STATE_MINING;
+            _checkTimer = 500;
+            _reactionTimer = 0;
+            _moveTimer = 0;
+            _depositGUID.Clear();
+            if (GameObject* deposit = FindAvailableDeposit())
+            {
+                _depositGUID = deposit->GetGUID();
+                me->SetFacingToObject(deposit);
+                me->SetUInt32Value(UNIT_FIELD_EMOTE_STATE, EMOTE_STATE_WORK_MINING);
+            }
+        }
+
+        void UpdateAI(uint32 diff) override
+        {
+            if (!_enabled)
+                return;
+
+            if (_checkTimer <= diff)
+            {
+                _checkTimer = 500;
+                GameObject* deposit = FindAvailableDeposit();
+                if (deposit)
+                {
+                    if (_state != STATE_MINING)
+                    {
+                        // Deposit is back: stop wandering, face it and resume mining.
+                        me->GetMotionMaster()->Clear();
+                        me->GetMotionMaster()->MoveIdle();
+                        me->StopMoving();
+                        _state = STATE_MINING;
+                        _reactionTimer = 0;
+                        _moveTimer = 0;
+                        _depositGUID = deposit->GetGUID();
+                        me->SetUInt32Value(UNIT_FIELD_EMOTE_STATE, EMOTE_STATE_WORK_MINING);
+                        me->HandleEmoteCommand(EMOTE_STATE_WORK_MINING);
+                        me->SetFacingToObject(deposit);
+                    }
+                    else if (_depositGUID != deposit->GetGUID())
+                    {
+                        _depositGUID = deposit->GetGUID();
+                        me->SetFacingToObject(deposit);
+                        if (me->GetUInt32Value(UNIT_FIELD_EMOTE_STATE) != EMOTE_STATE_WORK_MINING)
+                        {
+                            me->SetUInt32Value(UNIT_FIELD_EMOTE_STATE, EMOTE_STATE_WORK_MINING);
+                            me->HandleEmoteCommand(EMOTE_STATE_WORK_MINING);
+                        }
+                    }
+                }
+                else if (_state == STATE_MINING)
+                {
+                    // Deposit blown up: react within ~3s (0.5s poll + 2.0~2.5s delay).
+                    _state = STATE_REACTING;
+                    _reactionTimer = urand(2000, 2500);
+                }
+            }
+            else
+                _checkTimer -= diff;
+
+            if (_state == STATE_REACTING)
+            {
+                if (_reactionTimer <= diff)
+                {
+                    StopMiningAndStartWander();
+                    _reactionTimer = 0;
+                }
+                else
+                    _reactionTimer -= diff;
+            }
+            else if (_state == STATE_WANDERING && _moveTimer <= diff)
+                WanderStep();
+        }
+
+    private:
+        GameObject* FindAvailableDeposit() const
+        {
+            std::list<GameObject*> deposits;
+            me->GetGameObjectListWithEntryInGrid(deposits, GO_KAJAMITE_DEPOSIT_SLAVE, KAJAMITE_DEPOSIT_DIST);
+            GameObject* best = nullptr;
+            float bestDist = KAJAMITE_DEPOSIT_DIST;
+            for (GameObject* go : deposits)
+            {
+                if (!go->isSpawned() || go->getLootState() != GO_READY)
+                    continue;
+                float dist = me->GetDistance(go);
+                if (dist < bestDist)
+                {
+                    bestDist = dist;
+                    best = go;
+                }
+            }
+            return best;
+        }
+
+        void StopMiningAndStartWander()
+        {
+            me->SetUInt32Value(UNIT_FIELD_EMOTE_STATE, 0);
+            me->HandleEmoteCommand(EMOTE_ONESHOT_NONE);
+            _depositGUID.Clear();
+            _state = STATE_WANDERING;
+            _moveTimer = 0;
+            WanderStep();
+        }
+
+        void WanderStep()
+        {
+            Position const& home = me->GetHomePosition();
+            float angle = frand(0.0f, 2.0f * static_cast<float>(M_PI));
+            float dist = frand(0.5f, KAJAMITE_SLAVE_WANDER_RAD);
+            float x = home.m_positionX + std::cos(angle) * dist;
+            float y = home.m_positionY + std::sin(angle) * dist;
+            // Keep the terrace height: no vmtile under Kezan's mine (map 648, grid 47/28-29),
+            // GetHeight would drop the slave through the floor.
+            me->GetMotionMaster()->MovePoint(1, x, y, me->GetPositionZ());
+            _moveTimer = urand(2000, 4000);
+        }
+
+        bool _enabled;
+        State _state;
+        uint32 _checkTimer;
+        uint32 _reactionTimer;
+        uint32 _moveTimer;
+        ObjectGuid _depositGUID;
+    };
+
+    CreatureAI* GetAI(Creature* creature) const override
+    {
+        return new npc_kezan_kajamite_slaveAI(creature);
+    }
+};
+
 // 447: the Gasbot Control Panel sends Gasbot into the KTC headquarters, where it sets the place ablaze
 enum Gasbot447
 {
@@ -2729,6 +2893,7 @@ void AddSC_kezan()
     new spell_gen_bank_hacking_spell();
     new npc_hack_bank_controller();
     new go_kajamite_deposit();
+    new npc_kezan_kajamite_slave();
     new spell_kezan_gasbot_master();
     new npc_kezan_gasbot();
 }
