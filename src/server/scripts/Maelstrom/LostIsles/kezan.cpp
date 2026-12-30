@@ -2034,6 +2034,9 @@ public:
                     if (_state != STATE_MINING)
                     {
                         // Deposit is back: stop wandering, face it and resume mining.
+                        TC_LOG_INFO("scripts.kezan", "Kajamite slave %u: deposit %u back (dist %.2f, lootState %u, respawn %lld) -> resume mining",
+                            me->GetGUID().GetCounter(), deposit->GetEntry(), me->GetDistance2d(deposit),
+                            deposit->getLootState(), static_cast<long long>(deposit->GetRespawnTime()));
                         me->GetMotionMaster()->Clear();
                         me->GetMotionMaster()->MoveIdle();
                         me->StopMoving();
@@ -2062,6 +2065,7 @@ public:
                 else if (_state == STATE_MINING)
                 {
                     // No deposit within 10 yards: react within ~2s (0.25s poll + 1.0~1.5s delay).
+                    TC_LOG_INFO("scripts.kezan", "Kajamite slave %u: no deposit within 10y -> stop mining", me->GetGUID().GetCounter());
                     _state = STATE_REACTING;
                     _reactionTimer = urand(1000, 1500);
                 }
@@ -2082,8 +2086,8 @@ public:
             else if (_state == STATE_WANDERING)
             {
                 // Keep the mining emote cleared while wandering.
-                if (me->GetUInt32Value(UNIT_FIELD_EMOTE_STATE) != 0)
-                    me->SetUInt32Value(UNIT_FIELD_EMOTE_STATE, 0);
+                if (me->GetUInt32Value(UNIT_FIELD_EMOTE_STATE) != EMOTE_STATE_NONE)
+                    me->SetUInt32Value(UNIT_FIELD_EMOTE_STATE, EMOTE_STATE_NONE);
                 if (_moveTimer <= diff)
                     WanderStep();
                 else
@@ -2124,8 +2128,10 @@ public:
 
         void StopMiningAndStartWander()
         {
-            me->SetUInt32Value(UNIT_FIELD_EMOTE_STATE, 0);
-            me->HandleEmoteCommand(EMOTE_ONESHOT_NONE);
+            TC_LOG_INFO("scripts.kezan", "Kajamite slave %u: start wandering (3y)", me->GetGUID().GetCounter());
+            // EMOTE_STATE_NONE (30) explicitly ends the looping mining emote 233 on the client.
+            me->SetUInt32Value(UNIT_FIELD_EMOTE_STATE, EMOTE_STATE_NONE);
+            me->HandleEmoteCommand(EMOTE_STATE_NONE);
             _depositGUID.Clear();
             _state = STATE_WANDERING;
             _moveTimer = 0;
