@@ -1982,7 +1982,7 @@ enum KajamiteSlaveData
     KAJAMITE_DEPOSIT_CHECK_MS   = 250,
 };
 
-float constexpr KAJAMITE_DEPOSIT_DIST     = 10.0f;
+float constexpr KAJAMITE_DEPOSIT_DIST     = 5.0f;
 float constexpr KAJAMITE_SLAVE_WANDER_RAD = 3.0f;
 
 class npc_kezan_kajamite_slave : public CreatureScript
@@ -2024,7 +2024,7 @@ public:
             if (!_enabled)
                 return;
 
-            // Periodic check: is there a mineable Kaja'mite Deposit within 10 yards?
+            // Periodic check: is there a mineable Kaja'mite Deposit within 5 yards?
             if (_checkTimer <= diff)
             {
                 _checkTimer = KAJAMITE_DEPOSIT_CHECK_MS;
@@ -2064,8 +2064,8 @@ public:
                 }
                 else if (_state == STATE_MINING)
                 {
-                    // No deposit within 10 yards: react within ~2s (0.25s poll + 1.0~1.5s delay).
-                    TC_LOG_INFO("scripts.kezan", "Kajamite slave %u: no deposit within 10y -> stop mining", me->GetGUID().GetCounter());
+                    // No deposit within 5 yards: react within ~2s (0.25s poll + 1.0~1.5s delay).
+                    TC_LOG_INFO("scripts.kezan", "Kajamite slave %u: no deposit within 5y -> stop mining", me->GetGUID().GetCounter());
                     _state = STATE_REACTING;
                     _reactionTimer = urand(1000, 1500);
                 }
@@ -2096,7 +2096,7 @@ public:
         }
 
     private:
-        // Detect a mineable Kaja'mite Deposit within 10 yards.
+        // Detect a mineable Kaja'mite Deposit within 5 yards.
         // Avoid isSpawned()/GO_READY alone: a respawned deposit can temporarily
         // carry a non-zero respawn timestamp or leftover loot state, and would be
         // skipped so the slave would neither mine nor start wandering.
