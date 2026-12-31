@@ -26,6 +26,7 @@ start q14116 spell - 59087 phase 8
 #include "CreatureTextMgr.h"
 #include "Vehicle.h"
 #include "QuestData.h"
+#include "MoveSpline.h"
 #include <unordered_set>
 #include <unordered_map>
 #include <array>
@@ -2202,20 +2203,29 @@ public:
     }
 };
 
-// 447: the Gasbot Control Panel sends Gasbot into the KTC headquarters, where it sets the place ablaze
+// 447: Gasbot (37598) - official C++ script ported from AshamaneCore/HavenCore kezan.cpp
+// 70253 (Gasbot Control Panel) casts 70252 (Summon Gasbot) + 70254 (summon visual);
+// Gasbot casts 70256 (gas stream), walks into KTC HQ, then casts 70259 (big fire) + 70262 (explosion).
 enum Gasbot447
 {
     QUEST_447                   = 14125,
     NPC_GASBOT                  = 37598,
+    SPELL_GASBOT_SUMMON         = 70252,
+    SPELL_GASBOT_MASTER         = 70253,
+    SPELL_GASBOT_SUMMON_VISUAL  = 70254,
     SPELL_GASBOT_GAS_STREAM     = 70256,
-    SPELL_GASBOT_EXPLOSION      = 70259,
-    POINT_GASBOT_HEADQUARTERS   = 1,
-    EVENT_GASBOT_GAS            = 1,
-    EVENT_GASBOT_EXPLODE        = 2,
-    EVENT_GASBOT_DESPAWN        = 3,
+    SPELL_GASBOT_BIG_FIRE       = 70259,
+    SPELL_GASBOT_EXPLOSION      = 70262,
+    POINT_GASBOT_ENTRANCE       = 1,
+    POINT_GASBOT_HEADQUARTERS   = 2,
+    EVENT_GASBOT_MOVE           = 1,
+    EVENT_GASBOT_RECHECK        = 2,
 };
 
-Position const GasbotHeadquartersPos = { -8413.0f, 1366.0f, 104.7f, 0.0f };
+// Front doorway of KTC Headquarters (between the control panel and the interior floor).
+// Straight-line legs through the front door avoid both mmap pathfinding failures and wall clipping.
+Position const GasbotEntrancePos = { -8424.0f, 1347.0f, 104.66f, 0.0f };
+Position const GasbotHeadquartersPos = { -8423.85f, 1365.88f, 104.7f, 0.0f };
 
 // 70253 - 447: AICast Gasbot Master
 class spell_kezan_gasbot_master : public SpellScriptLoader
@@ -2230,18 +2240,17 @@ public:
         void HandleAfterCast()
         {
             Player* player = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
-            if (!player || player->GetQuestStatus(QUEST_447) != QUEST_STATUS_INCOMPLETE)
+            if (!player)
                 return;
 
-            std::list<Creature*> gasbots;
-            player->GetCreatureListWithEntryInGrid(gasbots, NPC_GASBOT, 100.0f);
-            for (Creature* gasbot : gasbots)
-                if (TempSummon* summon = gasbot->ToTempSummon())
-                    if (summon->GetSummonerGUID() == player->GetGUID())
-                        return;
+            // Keep the control panel usable after 447 (14125) is turned in.
+            uint32 questStatus = player->GetQuestStatus(QUEST_447);
+            if (questStatus != QUEST_STATUS_INCOMPLETE && questStatus != QUEST_STATUS_COMPLETE && questStatus != QUEST_STATUS_REWARDED)
+                return;
 
-            Position pos = player->GetNearPosition(2.0f, 0.0f);
-            player->SummonCreature(NPC_GASBOT, pos, TEMPSUMMON_TIMED_DESPAWN, 60000, 0, player->GetGUID());
+            // 7.3.5 Unit::CastSpell rejects a nullptr victim, so target the player explicitly.
+            player->CastSpell(player, SPELL_GASBOT_SUMMON, true);
+            player->CastSpell(player, SPELL_GASBOT_SUMMON_VISUAL, true);
         }
 
         void Register() override
@@ -2263,23 +2272,63 @@ public:
 
     struct npc_kezan_gasbotAI : public ScriptedAI
     {
-        npc_kezan_gasbotAI(Creature* creature) : ScriptedAI(creature) { }
+        npc_kezan_gasbotAI(Creature* creature) : ScriptedAI(creature), _retryCount(0), _arrived(false) { }
 
-        ObjectGuid playerGUID;
         EventMap events;
+        uint8 _retryCount;
+        bool _arrived;
 
-        void IsSummonedBy(Unit* summoner) override
+        void Reset() override
         {
-            playerGUID = summoner->GetGUID();
+            events.Reset();
+            _retryCount = 0;
+            _arrived = false;
             me->SetReactState(REACT_PASSIVE);
             me->SetWalk(true);
-            me->GetMotionMaster()->MovePoint(POINT_GASBOT_HEADQUARTERS, GasbotHeadquartersPos);
+            DoCast(me, SPELL_GASBOT_GAS_STREAM, true);
+            events.ScheduleEvent(EVENT_GASBOT_MOVE, 500);
+        }
+
+        void HandleArrival()
+        {
+            if (_arrived)
+                return;
+            _arrived = true;
+
+            DoCast(me, SPELL_GASBOT_BIG_FIRE, true);
+            DoCast(me, SPELL_GASBOT_EXPLOSION, true);
+
+            if (TempSummon* summon = me->ToTempSummon())
+                if (Unit* summoner = summon->GetSummoner())
+                    if (Player* player = summoner->ToPlayer())
+                        player->KilledMonsterCredit(me->GetEntry());
+        }
+
+        void StartStraightMove(uint32 pointId, Position const& dest)
+        {
+            // 70256 leaves UNIT_STATE_CASTING set, which makes PointMovementGenerator stop the spline.
+            if (me->HasUnitState(UNIT_STATE_CASTING))
+                me->InterruptNonMeleeSpells(false);
+            me->ClearUnitState(UNIT_STATE_CASTING);
+            me->SetWalk(true);
+            me->GetMotionMaster()->MovePoint(pointId, dest, false);
         }
 
         void MovementInform(uint32 type, uint32 id) override
         {
-            if (type == POINT_MOTION_TYPE && id == POINT_GASBOT_HEADQUARTERS)
-                events.ScheduleEvent(EVENT_GASBOT_GAS, 500);
+            if (type != POINT_MOTION_TYPE)
+                return;
+
+            if (id == POINT_GASBOT_ENTRANCE)
+            {
+                StartStraightMove(POINT_GASBOT_HEADQUARTERS, GasbotHeadquartersPos);
+                events.ScheduleEvent(EVENT_GASBOT_RECHECK, 1000);
+            }
+            else if (id == POINT_GASBOT_HEADQUARTERS)
+            {
+                if (me->GetDistance2d(GasbotHeadquartersPos.GetPositionX(), GasbotHeadquartersPos.GetPositionY()) <= 5.0f)
+                    HandleArrival();
+            }
         }
 
         void UpdateAI(uint32 diff) override
@@ -2288,21 +2337,47 @@ public:
 
             while (uint32 eventId = events.ExecuteEvent())
             {
-                switch (eventId)
+                if (eventId == EVENT_GASBOT_MOVE)
                 {
-                    case EVENT_GASBOT_GAS:
-                        DoCast(me, SPELL_GASBOT_GAS_STREAM, true);
-                        events.ScheduleEvent(EVENT_GASBOT_EXPLODE, 4000);
-                        break;
-                    case EVENT_GASBOT_EXPLODE:
-                        DoCast(me, SPELL_GASBOT_EXPLOSION, true);
-                        if (Player* player = ObjectAccessor::GetPlayer(*me, playerGUID))
-                            player->KilledMonsterCredit(NPC_GASBOT);
-                        events.ScheduleEvent(EVENT_GASBOT_DESPAWN, 1500);
-                        break;
-                    case EVENT_GASBOT_DESPAWN:
-                        me->DespawnOrUnsummon();
-                        break;
+                    // Walk straight through the front door, then straight on to the HQ detonation point.
+                    StartStraightMove(POINT_GASBOT_ENTRANCE, GasbotEntrancePos);
+                    events.ScheduleEvent(EVENT_GASBOT_RECHECK, 1000);
+                }
+                else if (eventId == EVENT_GASBOT_RECHECK)
+                {
+                    if (_arrived)
+                        return;
+
+                    // Let an active straight-line spline finish.
+                    if (!me->movespline->Finalized())
+                    {
+                        events.ScheduleEvent(EVENT_GASBOT_RECHECK, 1000);
+                        return;
+                    }
+
+                    bool atDoor = me->GetDistance2d(GasbotEntrancePos.GetPositionX(), GasbotEntrancePos.GetPositionY()) <= 3.0f;
+                    uint32 pointId = atDoor ? POINT_GASBOT_HEADQUARTERS : POINT_GASBOT_ENTRANCE;
+                    Position const& dest = atDoor ? GasbotHeadquartersPos : GasbotEntrancePos;
+
+                    if (me->GetDistance2d(dest.GetPositionX(), dest.GetPositionY()) <= 3.0f)
+                    {
+                        if (atDoor)
+                        {
+                            StartStraightMove(POINT_GASBOT_HEADQUARTERS, GasbotHeadquartersPos);
+                            events.ScheduleEvent(EVENT_GASBOT_RECHECK, 1000);
+                        }
+                        else
+                            HandleArrival();
+                        return;
+                    }
+
+                    // Reissue the straight leg if the spline ended early (max 3 retries).
+                    if (_retryCount < 3)
+                    {
+                        ++_retryCount;
+                        StartStraightMove(pointId, dest);
+                    }
+                    events.ScheduleEvent(EVENT_GASBOT_RECHECK, 1000);
                 }
             }
         }
