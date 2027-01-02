@@ -3017,6 +3017,154 @@ class spell_kezan_fireworks : public SpellScript
     }
 };
 
+// 48572 - Deathwing: flyover over Kezan when 28414 (Fourth and Goal) is turned in.
+// creature_template.ScriptName already points at npc_fourth_and_goal_deathwing but no
+// AI existed for it, and the creature has no DB spawn point, so it never appeared.
+// It is summoned here and flies a fixed path over the city, then despawns.
+enum FourthAndGoalDeathwing
+{
+    NPC_DEATHWING_48572         = 48572,
+
+    TALK_DEATHWING_LEG_1        = 0,    // spoken after the 1st leg
+    TALK_DEATHWING_LEG_3        = 1,    // spoken after the 3rd leg
+
+    DEATHWING_FLYOVER_MS        = 90000, // safety despawn if the path never finishes
+};
+
+static float const DEATHWING_FLIGHT_SPEED = 5.0f;
+
+// Flight end point, computed by the quest hook below (only one flyover at a time).
+static Position g_deathwingDest;
+static bool g_deathwingDestValid = false;
+
+// Fallback path, used only when the creature has no summoner (e.g. spawned by hand).
+static Position const DeathwingFlyPath[] =
+{
+    { -8750.0f, 1050.0f, 300.0f, 0.0f },
+    { -8600.0f, 1250.0f, 290.0f, 0.0f },
+    { -8400.0f, 1450.0f, 280.0f, 0.0f },
+    { -8200.0f, 1650.0f, 270.0f, 0.0f },
+    { -7900.0f, 1950.0f, 260.0f, 0.0f },
+};
+
+class npc_fourth_and_goal_deathwing : public CreatureScript
+{
+public:
+    npc_fourth_and_goal_deathwing() : CreatureScript("npc_fourth_and_goal_deathwing") { }
+
+    struct npc_fourth_and_goal_deathwingAI : public ScriptedAI
+    {
+        npc_fourth_and_goal_deathwingAI(Creature* creature) : ScriptedAI(creature) { }
+
+        void InitializeAI() override
+        {
+            me->SetCanFly(true);
+            me->SetDisableGravity(true);
+            me->SetSpeed(MOVE_FLIGHT, DEATHWING_FLIGHT_SPEED);
+            me->SetReactState(REACT_PASSIVE);
+            me->setFaction(35); // friendly to everyone: pure spectacle, no aggro
+            me->SetFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_NON_ATTACKABLE);
+            me->SetFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_PC);
+            me->SetFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_NPC);
+            me->SetFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_NOT_SELECTABLE);
+
+            // Fly from the summon point straight over the summoner and past him.
+            // Doing it from the summoner's facing keeps the dragon inside the
+            // player's view no matter where on Kezan the quest is handed in.
+            Position dest = DeathwingFlyPath[4];
+            if (g_deathwingDestValid)
+                dest = g_deathwingDest;
+
+            me->GetMotionMaster()->MovePoint(0, dest, false, false);
+
+            _talkTimer1 = 3000;
+            _talkTimer2 = 9000;
+            _despawnTimer = 26000;
+        }
+
+        void UpdateAI(uint32 diff) override
+        {
+            if (_talkTimer1)
+            {
+                if (_talkTimer1 <= diff) { _talkTimer1 = 0; Talk(TALK_DEATHWING_LEG_1); }
+                else _talkTimer1 -= diff;
+            }
+
+            if (_talkTimer2)
+            {
+                if (_talkTimer2 <= diff) { _talkTimer2 = 0; Talk(TALK_DEATHWING_LEG_3); }
+                else _talkTimer2 -= diff;
+            }
+
+            if (_despawnTimer <= diff)
+            {
+                _despawnTimer = 0;
+                me->DespawnOrUnsummon();
+                return;
+            }
+            _despawnTimer -= diff;
+        }
+
+    private:
+        uint32 _talkTimer1 = 0;
+        uint32 _talkTimer2 = 0;
+        uint32 _despawnTimer = 0;
+    };
+
+    CreatureAI* GetAI(Creature* creature) const override
+    {
+        return new npc_fourth_and_goal_deathwingAI(creature);
+    }
+};
+
+// 28414 Fourth and Goal: on turn-in, send Deathwing across the Kezan sky.
+class player_fourth_and_goal_deathwing : public PlayerScript
+{
+public:
+    player_fourth_and_goal_deathwing() : PlayerScript("player_fourth_and_goal_deathwing") { }
+
+    void OnQuestReward(Player* player, Quest const* quest) override
+    {
+        if (!player || !quest || quest->GetQuestId() != QUEST_GOAL_2)
+            return;
+
+        if (player->GetMapId() != 648) // Kezan
+            return;
+
+        // Only one flyover at a time.
+        if (player->FindNearestCreature(NPC_DEATHWING_48572, 800.0f, true))
+        {
+            TC_LOG_INFO("scripts", "Kezan: Deathwing already airborne, skip for %s", player->GetName());
+            return;
+        }
+
+        // Start 140 yards ahead of the player and 70 yards up, facing back at him,
+        // so the model is guaranteed to be inside the visible range.
+        float o = player->GetOrientation();
+        Position start(player->GetPositionX() + 140.0f * cos(o),
+                       player->GetPositionY() + 140.0f * sin(o),
+                       player->GetPositionZ() + 70.0f,
+                       o + 3.14159f);
+
+        g_deathwingDest = Position(player->GetPositionX() - 260.0f * cos(o),
+                                   player->GetPositionY() - 260.0f * sin(o),
+                                   player->GetPositionZ() + 90.0f,
+                                   o);
+        g_deathwingDestValid = true;
+
+        if (Creature* deathwing = player->SummonCreature(NPC_DEATHWING_48572, start,
+            TEMPSUMMON_TIMED_DESPAWN, 40000))
+        {
+            TC_LOG_INFO("scripts", "Kezan: Deathwing flyover summoned for %s at %.1f %.1f %.1f",
+                player->GetName(), start.m_positionX, start.m_positionY, start.m_positionZ);
+        }
+        else
+        {
+            TC_LOG_ERROR("scripts", "Kezan: failed to summon Deathwing 48572 for %s", player->GetName());
+        }
+    }
+};
+
 void AddSC_kezan()
 {
     new player_kezan_party_ensemble();
@@ -3039,4 +3187,6 @@ void AddSC_kezan()
     new npc_kezan_kajamite_slave();
     new spell_kezan_gasbot_master();
     new npc_kezan_gasbot();
+    new npc_fourth_and_goal_deathwing();
+    new player_fourth_and_goal_deathwing();
 }
